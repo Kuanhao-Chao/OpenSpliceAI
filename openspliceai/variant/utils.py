@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 from importlib.resources import files
 import pandas as pd
 import numpy as np
@@ -104,33 +105,37 @@ def load_pytorch_models(model_path, CL):
     
     # Load all model state dicts given the supplied model path
     if os.path.isdir(model_path):
-        model_files = glob.glob(os.path.join(model_path, '*.p[th]')) # gets all PyTorch models from supplied directory
+        model_files = sorted(
+            glob.glob(os.path.join(model_path, '*.pth'))
+            + glob.glob(os.path.join(model_path, '*.pt'))
+        )  # gets all PyTorch models from supplied directory
         if not model_files:
             logging.error(f"No PyTorch model files found in directory: {model_path}")
-            exit()
+            raise SystemExit(1)
             
         models = []
         for model_file in model_files:
             try:
-                model = torch.load(model_file, map_location=device)
+                model = torch.load(model_file, map_location=device, weights_only=True)
                 models.append(model)
             except Exception as e:
-                logging.error(f"Error loading PyTorch model from file {model_file}: {e}. Skipping...")
+                logging.error(f"Error loading PyTorch model from file {model_file}: {e}. Aborting ensemble load.")
+                raise SystemExit(1) from e
                 
         if not models:
             logging.error(f"No valid PyTorch models found in directory: {model_path}")
-            exit()
+            raise SystemExit(1)
     
     elif os.path.isfile(model_path):
         try:
-            models = [torch.load(model_path, map_location=device)]
+            models = [torch.load(model_path, map_location=device, weights_only=True)]
         except Exception as e:
             logging.error(f"Error loading PyTorch model from file {model_path}: {e}.")
-            exit()
+            raise SystemExit(1) from e
         
     else:
         logging.error(f"Invalid path: {model_path}")
-        exit()
+        raise SystemExit(1)
     
     # Load state of model to device
     # NOTE: supplied model paths should be state dicts, not model files  
@@ -149,12 +154,12 @@ def load_pytorch_models(model_path, CL):
         except RuntimeError as e:
             err_msg = str(e)
             if "size mismatch" in err_msg or "shape" in err_msg:
-                logging.warning("Skipping model due to incompatible tensor shapes.")
+                logging.warning("Cannot load model due to incompatible tensor shapes.")
                 logging.warning("This typically indicates a flanking-size mismatch between the model and CLI arguments.")
                 logging.warning(mismatch_hint)
-                continue
-            logging.error(f"Error processing model for device: {err_msg}. Skipping...")
-            continue
+                raise SystemExit(1) from e
+            logging.error(f"Error processing model for device: {err_msg}. Aborting ensemble load.")
+            raise SystemExit(1) from e
 
         model = model.to(device)                # puts model on device
         model.eval()                            # puts model in evaluation mode
@@ -162,7 +167,7 @@ def load_pytorch_models(model_path, CL):
             
     if not loaded_models:
         logging.error("No models were successfully loaded to the device.")
-        exit()
+        raise SystemExit(1)
         
     return loaded_models
 
@@ -179,10 +184,10 @@ def load_keras_models(model_path):
     from tensorflow import keras
     
     if os.path.isdir(model_path): # directory supplied
-        model_files = glob.glob(os.path.join(model_path, '*.h5')) # get all Keras models from a directory
+        model_files = sorted(glob.glob(os.path.join(model_path, '*.h5'))) # get all Keras models from a directory
         if not model_files:
             logging.error(f"No Keras model files found in directory: {model_path}")
-            exit()
+            raise SystemExit(1)
             
         models = []
         for model_file in model_files:
@@ -190,11 +195,12 @@ def load_keras_models(model_path):
                 model = keras.models.load_model(model_file)
                 models.append(model)
             except Exception as e:
-                logging.error(f"Error loading Keras model from file {model_file}: {e}. Skipping...")
+                logging.error(f"Error loading Keras model from file {model_file}: {e}. Aborting ensemble load.")
+                raise SystemExit(1) from e
 
         if not models:
             logging.error(f"No valid Keras models found in directory: {model_path}")
-            exit()
+            raise SystemExit(1)
             
         return models
     
@@ -203,11 +209,11 @@ def load_keras_models(model_path):
             return [keras.models.load_model(model_path)]
         except Exception as e:
             logging.error(f"Error loading Keras model from file {model_path}: {e}")
-            exit()
+            raise SystemExit(1) from e
         
     else: # invalid path
         logging.error(f"Invalid path: {model_path}")
-        exit()
+        raise SystemExit(1)
 
 ##############################################
 ## FORMATTING INPUT DATA FOR PREDICTION
@@ -292,17 +298,17 @@ class Annotator:
                               for c in df['EXON_END'].to_numpy()]
         except IOError as e:
             logging.error('{}'.format(e)) 
-            exit()  # Exit if the file cannot be read
+            raise SystemExit(1) from e  # Exit if the file cannot be read
         except (KeyError, pd.errors.ParserError) as e:
             logging.error('Gene annotation file {} not formatted properly: {}'.format(annotations, e))
-            exit()  # Exit if the file format is incorrect
+            raise SystemExit(1) from e  # Exit if the file format is incorrect
 
         # Load the reference genome fasta file
         try:
             self.ref_fasta = Fasta(ref_fasta, sequence_always_upper=True, rebuild=False)
         except IOError as e:
             logging.error('{}'.format(e))  # Log file read error
-            exit()  # Exit if the file cannot be read
+            raise SystemExit(1) from e  # Exit if the file cannot be read
 
         # Load models based on the specified model type or file
         if model_path == 'SpliceAI':
@@ -312,7 +318,7 @@ class Annotator:
             if missing:
                 logging.error('Default SpliceAI Keras models not found: {}. '
                               'Pass an explicit --model path/directory instead.'.format(missing))
-                exit()
+                raise SystemExit(1)
             self.models = [keras.models.load_model(x) for x in paths]
             self.keras = True
         elif model_type == 'keras': # load models using keras
@@ -323,7 +329,7 @@ class Annotator:
             self.keras = False
         else:
             logging.error('Model type {} not supported'.format(model_type))
-            exit()
+            raise SystemExit(1)
         
         print(f'\t[INFO] {len(self.models)} model(s) loaded successfully')
 
@@ -606,6 +612,51 @@ def _ensemble_forward(models, xb):
     return y.permute(0, 2, 1).detach().to('cpu')
 
 
+@contextmanager
+def _batched_inference_settings():
+    """Apply env-overridable PyTorch backend flags for batched inference and restore on exit.
+
+    Honours ``OSAI_CUDNN_BENCH`` (default ``1``), ``OSAI_TF32`` (default ``1``), and
+    ``OSAI_DETERMINISTIC`` (default ``0``). When ``OSAI_DETERMINISTIC=1``, cuDNN
+    benchmarking and TF32 are forced off and ``torch.use_deterministic_algorithms(True)``
+    is enabled (pair with ``CUBLAS_WORKSPACE_CONFIG`` on CUDA). All six process-global
+    flags are restored on normal return or exception so settings never leak across calls.
+    """
+    options = {}
+    for name, default in (('OSAI_CUDNN_BENCH', '1'), ('OSAI_TF32', '1'), ('OSAI_DETERMINISTIC', '0')):
+        value = os.environ.get(name, default)
+        if value not in ('0', '1'):
+            raise ValueError(f'{name} must be 0 or 1, got {value!r}')
+        options[name] = value == '1'
+
+    previous = (
+        torch.backends.cudnn.benchmark,
+        torch.backends.cudnn.allow_tf32,
+        torch.backends.cuda.matmul.allow_tf32,
+        torch.backends.cudnn.deterministic,
+        torch.are_deterministic_algorithms_enabled(),
+        torch.is_deterministic_algorithms_warn_only_enabled(),
+    )
+    try:
+        deterministic = options['OSAI_DETERMINISTIC']
+        torch.backends.cudnn.benchmark = options['OSAI_CUDNN_BENCH'] and not deterministic
+        torch.backends.cudnn.allow_tf32 = options['OSAI_TF32'] and not deterministic
+        torch.backends.cuda.matmul.allow_tf32 = options['OSAI_TF32'] and not deterministic
+        torch.backends.cudnn.deterministic = deterministic
+        torch.use_deterministic_algorithms(deterministic)
+        yield
+    finally:
+        (
+            torch.backends.cudnn.benchmark,
+            torch.backends.cudnn.allow_tf32,
+            torch.backends.cuda.matmul.allow_tf32,
+            torch.backends.cudnn.deterministic,
+            prev_det,
+            prev_warn,
+        ) = previous
+        torch.use_deterministic_algorithms(prev_det, warn_only=prev_warn)
+
+
 def get_delta_scores_batched(records, ann, dist_var, mask, flanking_size=10000, precision=2, batch_size=64):
     """Batched re-implementation of :func:`get_delta_scores` over a LIST of records (PyTorch only).
 
@@ -622,156 +673,147 @@ def get_delta_scores_batched(records, ann, dist_var, mask, flanking_size=10000, 
     cov = 2 * dist_var + 1
     wid = flanking_size + cov
     device = setup_device()
-    # Precision/speed knobs (env-overridable). cuDNN autotune helps because all
-    # windows share one length. TF32 is the A100 fast path (~2x); it adds ~1e-3
-    # batched-vs-single noise on strong signals, far below the score resolution
-    # used downstream. Default: TF32 ON for speed. Set OSAI_TF32=0 for full fp32
-    # (reproducible across hardware, batched==single) at lower throughput.
-    _bench = os.environ.get('OSAI_CUDNN_BENCH', '1') == '1'
-    _tf32 = os.environ.get('OSAI_TF32', '1') == '1'
-    torch.backends.cudnn.benchmark = _bench
-    torch.backends.cudnn.allow_tf32 = _tf32
-    torch.backends.cuda.matmul.allow_tf32 = _tf32
 
-    out_per_record = [[] for _ in records]   # ordered entries per record (strings or None placeholders)
-    items = []                               # model work items (one per variant,alt,gene)
-    ref_index = {}                           # (chrom,pos,gene_idx) -> index into ref_list (dedup)
-    ref_list = []                            # UNIQUE reference windows (the 3 alts at a position share one)
-    alt_list = []                            # alternate windows (one per item)
+    with _batched_inference_settings():
+        out_per_record = [[] for _ in records]   # ordered entries per record (strings or None placeholders)
+        items = []                               # model work items (one per variant,alt,gene)
+        ref_index = {}                           # (chrom,pos,gene_idx) -> index into ref_list (dedup)
+        ref_list = []                            # UNIQUE reference windows (the 3 alts at a position share one)
+        alt_list = []                            # alternate windows (one per item)
 
-    for r, record in enumerate(records):
-        entries = out_per_record[r]
-        # --- record-level validation (mirrors get_delta_scores) ---
-        try:
-            record.chrom, record.pos, record.ref, len(record.alts)
-        except TypeError:
-            logging.warning('Skipping record (bad input): {}'.format(record))
-            continue
-        (genes, strands, idxs) = ann.get_name_and_strand(record.chrom, record.pos)
-        if len(idxs) == 0:
-            continue
-        chrom = normalise_chrom(record.chrom, list(ann.ref_fasta.keys())[0])
-        try:
-            seq = ann.ref_fasta[chrom][record.pos - wid // 2 - 1 : record.pos + wid // 2].seq
-        except (IndexError, ValueError):
-            logging.warning('Skipping record (fasta issue): {}'.format(record))
-            continue
-        if seq[wid // 2 : wid // 2 + len(record.ref)].upper() != record.ref:
-            logging.warning('Skipping record (ref issue): {}'.format(record))
-            continue
-        if len(seq) != wid:
-            logging.warning('Skipping record (near chromosome end): {}'.format(record))
-            continue
-        if len(record.ref) > dist_var + 1:   # see get_delta_scores: reshape needs ref_len <= dist_var + 1
-            logging.warning('Skipping record (ref too long): {}'.format(record))
-            continue
+        for r, record in enumerate(records):
+            entries = out_per_record[r]
+            # --- record-level validation (mirrors get_delta_scores) ---
+            try:
+                record.chrom, record.pos, record.ref, len(record.alts)
+            except TypeError:
+                logging.warning('Skipping record (bad input): {}'.format(record))
+                continue
+            (genes, strands, idxs) = ann.get_name_and_strand(record.chrom, record.pos)
+            if len(idxs) == 0:
+                continue
+            chrom = normalise_chrom(record.chrom, list(ann.ref_fasta.keys())[0])
+            try:
+                seq = ann.ref_fasta[chrom][record.pos - wid // 2 - 1 : record.pos + wid // 2].seq
+            except (IndexError, ValueError):
+                logging.warning('Skipping record (fasta issue): {}'.format(record))
+                continue
+            if seq[wid // 2 : wid // 2 + len(record.ref)].upper() != record.ref:
+                logging.warning('Skipping record (ref issue): {}'.format(record))
+                continue
+            if len(seq) != wid:
+                logging.warning('Skipping record (near chromosome end): {}'.format(record))
+                continue
+            if len(record.ref) > dist_var + 1:   # see get_delta_scores: reshape needs ref_len <= dist_var + 1
+                logging.warning('Skipping record (ref too long): {}'.format(record))
+                continue
 
-        for j in range(len(record.alts)):
-            for i in range(len(idxs)):
-                if '.' in record.alts[j] or '-' in record.alts[j] or '*' in record.alts[j]:
-                    continue
-                if '<' in record.alts[j] or '>' in record.alts[j]:
-                    continue
+            for j in range(len(record.alts)):
+                for i in range(len(idxs)):
+                    if '.' in record.alts[j] or '-' in record.alts[j] or '*' in record.alts[j]:
+                        continue
+                    if '<' in record.alts[j] or '>' in record.alts[j]:
+                        continue
 
-                dist_ann = ann.get_pos_data(idxs[i], record.pos)
-                pad_size = [max(wid // 2 + dist_ann[0], 0), max(wid // 2 - dist_ann[1], 0)]
-                ref_len = len(record.ref)
-                alt_len = len(record.alts[j])
+                    dist_ann = ann.get_pos_data(idxs[i], record.pos)
+                    pad_size = [max(wid // 2 + dist_ann[0], 0), max(wid // 2 - dist_ann[1], 0)]
+                    ref_len = len(record.ref)
+                    alt_len = len(record.alts[j])
 
-                x_ref = 'N' * pad_size[0] + seq[pad_size[0]: wid - pad_size[1]] + 'N' * pad_size[1]
-                x_alt = x_ref[: wid // 2] + str(record.alts[j]) + x_ref[wid // 2 + ref_len:]
-                x_ref = one_hot_encode(x_ref)[None, :].transpose(0, 2, 1)   # (1, 4, wid)
-                x_alt = one_hot_encode(x_alt)[None, :].transpose(0, 2, 1)
-                x_ref = torch.tensor(x_ref, dtype=torch.float32)
-                x_alt = torch.tensor(x_alt, dtype=torch.float32)
-                if strands[i] == '-':                                       # reverse-complement input
-                    x_ref = torch.flip(x_ref, dims=[1, 2])
-                    x_alt = torch.flip(x_alt, dims=[1, 2])
+                    x_ref = 'N' * pad_size[0] + seq[pad_size[0]: wid - pad_size[1]] + 'N' * pad_size[1]
+                    x_alt = x_ref[: wid // 2] + str(record.alts[j]) + x_ref[wid // 2 + ref_len:]
+                    x_ref = one_hot_encode(x_ref)[None, :].transpose(0, 2, 1)   # (1, 4, wid)
+                    x_alt = one_hot_encode(x_alt)[None, :].transpose(0, 2, 1)
+                    x_ref = torch.tensor(x_ref, dtype=torch.float32)
+                    x_alt = torch.tensor(x_alt, dtype=torch.float32)
+                    if strands[i] == '-':                                       # reverse-complement input
+                        x_ref = torch.flip(x_ref, dims=[1, 2])
+                        x_alt = torch.flip(x_alt, dims=[1, 2])
 
-                # Reference-window reuse: x_ref depends only on (chrom, pos, gene),
-                # NOT on the alt allele -> the 3 alts at a position share one ref pass.
-                rk = (record.chrom, record.pos, int(idxs[i]))
-                if rk not in ref_index:
-                    ref_index[rk] = len(ref_list)
-                    ref_list.append(x_ref[0])                               # (4, wid)
-                slot = len(entries)
-                entries.append(None)                                        # placeholder, filled after inference
-                items.append({
-                    'r': r, 'slot': slot, 'ref_idx': ref_index[rk], 'alt_idx': len(alt_list),
-                    'strand': strands[i], 'gene': genes[i], 'alt': record.alts[j],
-                    'ref_len': ref_len, 'alt_len': alt_len, 'dist_ann': dist_ann,
-                })
-                alt_list.append(x_alt[0])                                   # (4, wid)
+                    # Reference-window reuse: x_ref depends only on (chrom, pos, gene),
+                    # NOT on the alt allele -> the 3 alts at a position share one ref pass.
+                    rk = (record.chrom, record.pos, int(idxs[i]))
+                    if rk not in ref_index:
+                        ref_index[rk] = len(ref_list)
+                        ref_list.append(x_ref[0])                               # (4, wid)
+                    slot = len(entries)
+                    entries.append(None)                                        # placeholder, filled after inference
+                    items.append({
+                        'r': r, 'slot': slot, 'ref_idx': ref_index[rk], 'alt_idx': len(alt_list),
+                        'strand': strands[i], 'gene': genes[i], 'alt': record.alts[j],
+                        'ref_len': ref_len, 'alt_len': alt_len, 'dist_ann': dist_ann,
+                    })
+                    alt_list.append(x_alt[0])                                   # (4, wid)
 
-    # --- batched inference over all collected windows ---
-    if items:
-        # Unique reference windows all share one width (wid); the 3 alts at a
-        # position reuse one ref pass (deduped above). Alt windows, however, can
-        # be SHORTER (deletions) or LONGER (insertions) than wid, so they cannot
-        # all be stacked into a single fixed-width batch tensor -- bucket them by
-        # width and batch within each width group (SNVs, the common case, all
-        # share wid and so still batch together).
-        def _run_batched(tensors):
-            outs = []
-            with torch.inference_mode():
-                for s in range(0, len(tensors), batch_size):
-                    xb = torch.stack(tensors[s:s + batch_size]).to(device)
-                    outs.append(_ensemble_forward(ann.models, xb).numpy())
-            return np.concatenate(outs, axis=0) if outs else None
+        # --- batched inference over all collected windows ---
+        if items:
+            # Unique reference windows all share one width (wid); the 3 alts at a
+            # position reuse one ref pass (deduped above). Alt windows, however, can
+            # be SHORTER (deletions) or LONGER (insertions) than wid, so they cannot
+            # all be stacked into a single fixed-width batch tensor -- bucket them by
+            # width and batch within each width group (SNVs, the common case, all
+            # share wid and so still batch together).
+            def _run_batched(tensors):
+                outs = []
+                with torch.inference_mode():
+                    for s in range(0, len(tensors), batch_size):
+                        xb = torch.stack(tensors[s:s + batch_size]).to(device)
+                        outs.append(_ensemble_forward(ann.models, xb).numpy())
+                return np.concatenate(outs, axis=0) if outs else None
 
-        Yref = _run_batched(ref_list)            # (nref, Lout_ref, 3), all width wid
+            Yref = _run_batched(ref_list)            # (nref, Lout_ref, 3), all width wid
 
-        Yalt = [None] * len(alt_list)            # per-alt output (variable length for indels)
-        width_buckets = {}
-        for a, x in enumerate(alt_list):
-            width_buckets.setdefault(x.shape[-1], []).append(a)
-        for group in width_buckets.values():
-            yb = _run_batched([alt_list[a] for a in group])   # (len(group), Lout_w, 3)
-            for k, a in enumerate(group):
-                Yalt[a] = yb[k]
+            Yalt = [None] * len(alt_list)            # per-alt output (variable length for indels)
+            width_buckets = {}
+            for a, x in enumerate(alt_list):
+                width_buckets.setdefault(x.shape[-1], []).append(a)
+            for group in width_buckets.values():
+                yb = _run_batched([alt_list[a] for a in group])   # (len(group), Lout_w, 3)
+                for k, a in enumerate(group):
+                    Yalt[a] = yb[k]
 
-        format_str = "{{}}|{{}}|{{:.{}f}}|{{:.{}f}}|{{:.{}f}}|{{:.{}f}}|{{}}|{{}}|{{}}|{{}}".format(
-            precision, precision, precision, precision)
+            format_str = "{{}}|{{}}|{{:.{}f}}|{{:.{}f}}|{{:.{}f}}|{{:.{}f}}|{{}}|{{}}|{{}}|{{}}".format(
+                precision, precision, precision, precision)
 
-        for it in items:
-            ref_len = it['ref_len']
-            alt_len = it['alt_len']
-            dist_ann = it['dist_ann']
-            y_ref = Yref[it['ref_idx']]        # (Lout, 3); ref shared across the position's alts
-            y_alt = Yalt[it['alt_idx']]
-            if it['strand'] == '-':            # reverse predictions back to genomic order
-                y_ref = y_ref[::-1]
-                y_alt = y_alt[::-1]
-            y_ref = y_ref[None, :]             # (1, Lout, 3)
-            y_alt = y_alt[None, :]
+            for it in items:
+                ref_len = it['ref_len']
+                alt_len = it['alt_len']
+                dist_ann = it['dist_ann']
+                y_ref = Yref[it['ref_idx']]        # (Lout, 3); ref shared across the position's alts
+                y_alt = Yalt[it['alt_idx']]
+                if it['strand'] == '-':            # reverse predictions back to genomic order
+                    y_ref = y_ref[::-1]
+                    y_alt = y_alt[::-1]
+                y_ref = y_ref[None, :]             # (1, Lout, 3)
+                y_alt = y_alt[None, :]
 
-            if y_ref.shape[1] > cov:
-                start_idx = wid // 2 - cov // 2
-                y_ref = y_ref[:, start_idx: start_idx + cov, :]
-                y_alt = y_alt[:, start_idx: start_idx + cov + alt_len - ref_len, :]
+                if y_ref.shape[1] > cov:
+                    start_idx = wid // 2 - cov // 2
+                    y_ref = y_ref[:, start_idx: start_idx + cov, :]
+                    y_alt = y_alt[:, start_idx: start_idx + cov + alt_len - ref_len, :]
 
-            # Single expression covering deletions, insertions, and MNVs; see get_delta_scores.
-            if ref_len > 1 or alt_len > 1:
-                y_alt = np.concatenate([
-                    y_alt[:, : cov // 2], np.max(y_alt[:, cov // 2: cov // 2 + alt_len], axis=1)[:, None, :],
-                    np.zeros((1, ref_len - 1, 3)), y_alt[:, cov // 2 + alt_len:]], axis=1)
+                # Single expression covering deletions, insertions, and MNVs; see get_delta_scores.
+                if ref_len > 1 or alt_len > 1:
+                    y_alt = np.concatenate([
+                        y_alt[:, : cov // 2], np.max(y_alt[:, cov // 2: cov // 2 + alt_len], axis=1)[:, None, :],
+                        np.zeros((1, ref_len - 1, 3)), y_alt[:, cov // 2 + alt_len:]], axis=1)
 
-            y = np.concatenate([y_ref, y_alt])
-            idx_pa = (y[1, :, 1] - y[0, :, 1]).argmax()
-            idx_na = (y[0, :, 1] - y[1, :, 1]).argmax()
-            idx_pd = (y[1, :, 2] - y[0, :, 2]).argmax()
-            idx_nd = (y[0, :, 2] - y[1, :, 2]).argmax()
-            mask_pa = np.logical_and((idx_pa - cov // 2 == dist_ann[2]), mask)
-            mask_na = np.logical_and((idx_na - cov // 2 != dist_ann[2]), mask)
-            mask_pd = np.logical_and((idx_pd - cov // 2 == dist_ann[2]), mask)
-            mask_nd = np.logical_and((idx_nd - cov // 2 != dist_ann[2]), mask)
-            out_per_record[it['r']][it['slot']] = format_str.format(
-                it['alt'], it['gene'],
-                (y[1, idx_pa, 1] - y[0, idx_pa, 1]) * (1 - mask_pa),
-                (y[0, idx_na, 1] - y[1, idx_na, 1]) * (1 - mask_na),
-                (y[1, idx_pd, 2] - y[0, idx_pd, 2]) * (1 - mask_pd),
-                (y[0, idx_nd, 2] - y[1, idx_nd, 2]) * (1 - mask_nd),
-                idx_pa - cov // 2, idx_na - cov // 2, idx_pd - cov // 2, idx_nd - cov // 2)
+                y = np.concatenate([y_ref, y_alt])
+                idx_pa = (y[1, :, 1] - y[0, :, 1]).argmax()
+                idx_na = (y[0, :, 1] - y[1, :, 1]).argmax()
+                idx_pd = (y[1, :, 2] - y[0, :, 2]).argmax()
+                idx_nd = (y[0, :, 2] - y[1, :, 2]).argmax()
+                mask_pa = np.logical_and((idx_pa - cov // 2 == dist_ann[2]), mask)
+                mask_na = np.logical_and((idx_na - cov // 2 != dist_ann[2]), mask)
+                mask_pd = np.logical_and((idx_pd - cov // 2 == dist_ann[2]), mask)
+                mask_nd = np.logical_and((idx_nd - cov // 2 != dist_ann[2]), mask)
+                out_per_record[it['r']][it['slot']] = format_str.format(
+                    it['alt'], it['gene'],
+                    (y[1, idx_pa, 1] - y[0, idx_pa, 1]) * (1 - mask_pa),
+                    (y[0, idx_na, 1] - y[1, idx_na, 1]) * (1 - mask_na),
+                    (y[1, idx_pd, 2] - y[0, idx_pd, 2]) * (1 - mask_pd),
+                    (y[0, idx_nd, 2] - y[1, idx_nd, 2]) * (1 - mask_nd),
+                    idx_pa - cov // 2, idx_na - cov // 2, idx_pd - cov // 2, idx_nd - cov // 2)
 
-    # drop any unfilled placeholders (defensive; should not occur)
-    return [[e for e in entries if e is not None] for entries in out_per_record]
+        # drop any unfilled placeholders (defensive; should not occur)
+        return [[e for e in entries if e is not None] for entries in out_per_record]
