@@ -169,7 +169,7 @@ def test_create_dataset_supports_all_and_non_coding_biotypes(tmp_path):
             output_dir=str(out),
             parse_type="canonical",
             biotype=biotype,
-            chr_split="test",
+            chr_split="train-test",
             split_method="random",
             val_split_ratio=0.1,
             split_ratio=0.8,
@@ -184,9 +184,10 @@ def test_create_dataset_supports_all_and_non_coding_biotypes(tmp_path):
         cdf.create_datafile(args)
         cds.create_dataset(args)
         vh5.verify_h5(args)
-        ds_path = out / "dataset_test.h5"
-        assert ds_path.exists()
-        with h5py.File(ds_path, "r") as hf:
+        train_ds = out / "dataset_train.h5"
+        test_ds = out / "dataset_test.h5"
+        assert train_ds.exists() and test_ds.exists()
+        with h5py.File(train_ds, "r") as hf:
             assert "X0" in hf and "Y0" in hf
 
 

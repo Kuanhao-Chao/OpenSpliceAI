@@ -44,7 +44,12 @@ def verify_h5(args):
         print(f'Verifying {filename}...')
         with h5py.File(filename, 'r') as hf:
             # print the available dataset keys in the file
-            print(f"Dataset keys: {list(hf.keys())}\n\n")
+            keys = list(hf.keys())
+            print(f"Dataset keys: {keys}\n\n")
+            x_keys = [k for k in keys if k.startswith('X')]
+            if not x_keys:
+                print(f"[WARN] {filename} contains no chunks; skipping verification plot.")
+                continue
 
             # convert datasets to PyTorch tensors and display their shapes
             X0_tensor = torch.from_numpy(hf['X0'][:]).float()  
@@ -54,7 +59,7 @@ def verify_h5(args):
             # process a representative chunk (the last available) for visualization.
             # The dataset may have only a handful of chunks (X0, X1, ...), so pick the
             # last one that exists rather than a hardcoded index.
-            last_idx = max((int(k[1:]) for k in hf.keys() if k.startswith('X')))
+            last_idx = max(int(k[1:]) for k in x_keys)
             x = torch.from_numpy(hf[f'X{last_idx}'][:]).float()
             y = torch.from_numpy(hf[f'Y{last_idx}'][:])
             print(f"x[0].shape: {x[0].shape}, y[0].shape: {y[0].shape}")
