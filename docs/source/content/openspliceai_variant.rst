@@ -48,14 +48,14 @@ Input Files
 
 4. **Trained Model Checkpoint(s)**
 
-   A directory or file containing one or more OpenSpliceAI model checkpoints (PyTorch ``.pt`` or Keras ``.h5``). The subcommand can average predictions across multiple models.
+   A directory or file containing one or more OpenSpliceAI model checkpoints (PyTorch ``.pt``/``.pth`` or Keras ``.h5``). The subcommand can average predictions across multiple models.
 
 |
 
 Output Files
 ------------
 
-The primary output is a **VCF file** with added OpenSpliceAI annotations for each variant that passes filtering. SNVs, simple INDELs, and multi-nucleotide variants (MNVs / delins, where REF **and** ALT are both multiple bases) within genes are annotated, as long as the REF allele is no longer than ``dist_var + 1`` bases (``dist_var`` is the ``-D/--distance`` window, default 50, so REF ≤ 51 bp by default; raise ``-D`` for longer spans). Records whose REF exceeds that are skipped with a warning rather than scored. Variants in multiple genes have separate predictions for each gene. Each variant line in the annotated VCF contains a string in the ``INFO`` field with the format:
+The primary output is a **VCF file** (plain ``.vcf`` or BGZF-compressed ``.vcf.gz`` / ``.bgz``) with added OpenSpliceAI annotations for each variant that passes filtering. Regular filesystem outputs are written to a sibling temporary file, structurally validated, and atomically published via ``os.replace`` so interrupted runs never leave a partial output; reference contigs are declared in the header automatically and records on unannotated contigs pass through unchanged. SNVs, simple INDELs, and multi-nucleotide variants (MNVs / delins, where REF **and** ALT are both multiple bases) within genes are annotated, as long as the REF allele is no longer than ``dist_var + 1`` bases (``dist_var`` is the ``-D/--distance`` window, default 50, so REF ≤ 51 bp by default; raise ``-D`` for longer spans). Records whose REF exceeds that are skipped with a warning rather than scored. Variants in multiple genes have separate predictions for each gene. Each variant line in the annotated VCF contains a string in the ``INFO`` field with the format:
 
 .. code-block:: text
 
@@ -182,11 +182,12 @@ crop / argmax / mask / formatting steps.
      uses the per-variant path regardless of ``--batch-size``.
    - A good starting point on a GPU is ``--batch-size 32`` to ``256``; larger batches use more
      GPU memory. On CPU, batching still helps but the gains are smaller.
-   - Two optional environment variables tune throughput on NVIDIA GPUs:
+   - Three optional environment variables tune throughput and reproducibility on NVIDIA GPUs
+     (scoped to the batched inference call and restored on exit):
      ``OSAI_CUDNN_BENCH=1`` enables cuDNN autotuning (all windows share one length, so this is
-     effective), and ``OSAI_TF32=1`` (the default) enables the TF32 fast path on Ampere/A100
-     hardware. TF32 adds ~1e-3 of noise — far below the rounded score resolution — so set
-     ``OSAI_TF32=0`` if you need output that is bit-for-bit identical to the per-variant path.
+     effective), ``OSAI_TF32=1`` (the default) enables the TF32 fast path on Ampere/A100
+     hardware (set ``OSAI_TF32=0`` for bit-reproducible output), and ``OSAI_DETERMINISTIC=1``
+     disables cuDNN benchmarking and TF32 while enabling deterministic cuDNN kernels.
 
 .. code-block:: bash
 
@@ -244,7 +245,7 @@ Example: Annotating all variant in VCF
       --model /path/to/keras_models/ \
       --model-type keras \
       --flanking-size 10000 \
-      --output-vcf annotated_samples.vcf
+      --output-vcf annotated_samples.vcf \
       --precision 3
 
 This command:
@@ -334,7 +335,7 @@ Processing Pipeline
 
 #. **Model Loading & Prediction**
 
-   - The user may supply **PyTorch** (``.pt``) or **Keras** (``.h5``) model checkpoints.  
+   - The user may supply **PyTorch** (``.pt``/``.pth``) or **Keras** (``.h5``) model checkpoints.  
    - If a directory is provided, predictions from each model are averaged.  
    - Wild-type (reference) and mutant sequences are one-hot encoded and fed into the model(s) in evaluation mode.
 
