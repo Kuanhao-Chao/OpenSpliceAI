@@ -2,7 +2,7 @@
 # Step 3: fine-tune (transfer) a pretrained OpenSpliceAI model on a NARROW dataset while
 # mitigating CATASTROPHIC FORGETTING of canonical genomic splice sites.
 #
-# Builds on transfer_example.sh by turning on the forgetting-mitigation flags (v0.0.8.dev0).
+# Builds on transfer_example.sh by turning on the forgetting-mitigation flags (v0.0.8).
 # Each flag is explained inline below; see examples/transfer/README.md (Step 3 + "the four
 # levers") and the "Mitigating catastrophic forgetting" section of the transfer docs.
 #

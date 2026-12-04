@@ -93,7 +93,7 @@ bash examples/transfer/transfer_forgetting_cmd.sh
 When you fine-tune on a **narrow** dataset (a specialized assay, a handful of genes), a fully unfrozen
 model can **catastrophically forget** canonical splice sites across the rest of the genome:
 donor/acceptor scores at well-annotated junctions collapse toward zero even though those sites haven't
-changed. `transfer` gives you four optional, default-off controls (added in v0.0.8.dev0) to *measure*
+changed. `transfer` gives you four optional, default-off controls (added in v0.0.8) to *measure*
 and *counteract* this. The next section explains each; the script turns them all on at once.
 
 ---

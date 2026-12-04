@@ -4,8 +4,8 @@
 Changelog
 ===========
 
-v0.0.8.dev0 (unreleased)
-------------------------
+v0.0.8 (2026-12-04)
+-------------------
 
 **New features**
 
@@ -34,8 +34,21 @@ v0.0.8.dev0 (unreleased)
   can no longer realign within the score window (this also fixes a latent bug where large
   deletions previously produced silently misaligned scores). This enables scoring
   reference-anchored multi-variant windows as a single MNV record; see "Scoring custom
-  sequences" in the ``variant`` docs (addresses
-  #15).
+  sequences" in the ``variant`` docs (addresses #15).
+
+- ``variant``: **atomic, validated VCF publication & mixed-contig support**. Regular filesystem
+  outputs (including compressed ``.vcf.gz`` / ``.bgz``) are written to a sibling temporary file,
+  structurally verified (header, newline termination, record count, and numeric score/position
+  fields), and atomically published via ``os.replace`` with ``SIGTERM``/``SIGXCPU`` cleanup so
+  interrupted jobs never corrupt an existing output. Reference contigs are declared in the
+  output VCF header automatically and records on unannotated contigs (e.g. alt/patch contigs)
+  pass through cleanly. Added scoped ``OSAI_DETERMINISTIC=1`` support for batched inference
+  (disables cuDNN benchmarking/TF32 while active and restores process-global PyTorch backend
+  flags on exit).
+
+- **Human OpenSpliceAI Genome Browser**: integrated an interactive IGV.js 3.8.9 genome browser
+  with aligned exact-score panels and indexed OSGB1/BigWig data pipelines, hosted alongside the
+  documentation at ``https://khchao.com/OpenSpliceAI/genome/``.
 
 **Bug fixes**
 
@@ -43,8 +56,25 @@ v0.0.8.dev0 (unreleased)
   stack at startup. Each subcommand's heavy dependencies (torch, pandas, scikit-learn/scipy,
   biopython, pysam, ...) are now imported lazily inside dispatch, so an import-time failure in
   a single transitive dependency can no longer break the whole CLI
-  (#19:
-  ``module 'numpy' has no attribute 'long'`` on a no-argument invocation).
+  (#19: ``module 'numpy' has no attribute 'long'`` on a no-argument invocation).
+- ``predict``: fixed an inverted condition in ``generate_bed`` that prevented loading saved
+  ``.pt`` prediction tensors when ``batch_ypred=None``; updated model loaders to use
+  ``weights_only=True``, deterministic sorted ensemble loading, and non-zero exit codes
+  (``SystemExit(1)``) on corrupt/missing checkpoints.
+- ``calibrate``: fixed 3-D ``(batch, classes, sequence)`` broadcasting in
+  ``ModelWithTemperature.temperature_scale``; fixed ``compute_calibration_curve`` dropping
+  ``prob == 1.0`` and misaligning bin counts with ``sklearn``'s occupied bins; fixed
+  ``evaluate_and_visualize`` saving uncalibrated bin counts for calibrated curves; removed
+  deprecated ``ReduceLROnPlateau(verbose=True)``; respected the model's active device instead
+  of hardcoding CUDA; and ensured HDF5 handles close cleanly on error.
+- ``create-data``: fixed ``UnboundLocalError`` for ``--biotype all`` across ``create_datafile``,
+  ``create_dataset``, and ``verify_h5_file``; aligned ``--biotype non-coding`` HDF5 file
+  resolution with ``write_h5_file``; fixed temporary FASTA leak and empty-split
+  ``ZeroDivisionError`` in ``paralogs.remove_paralogous_sequences``.
+- ``train`` / ``transfer`` / ``variant``: ensured HDF5 dataset handles close in ``try/finally``,
+  matched both ``*.pt`` and ``*.pth`` checkpoints in ``variant`` model directories, used
+  ``weights_only=True`` for state-dict loads, and replaced bare ``exit()`` (status 0) with
+  ``SystemExit(1)`` on error paths.
 
 **Dependencies**
 

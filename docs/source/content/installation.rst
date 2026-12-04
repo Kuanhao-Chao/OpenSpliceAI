@@ -122,8 +122,8 @@ Alternatively, install OpenSpliceAI from source by cloning the GitHub repository
 
 Install the development (devel) version
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-The ``devel`` branch tracks the latest integration work (currently ``0.0.8.dev0``) and may include
-features not yet in a tagged release. It is a **pre-release** build and can be less stable than PyPI/Bioconda.
+The ``devel`` branch tracks upcoming pre-release integration work and may include
+features not yet in a tagged release. It can be less stable than PyPI/Bioconda.
 
 Install it directly with pip:
 
@@ -144,7 +144,7 @@ Verify the build — the startup banner prints the installed version:
 
 .. code-block:: bash
 
-   openspliceai --help     # banner shows 0.0.8.dev0
+   openspliceai --help     # banner prints the installed version
 
 |
 
@@ -153,7 +153,7 @@ Detailed Installation for PyTorch and mappy
 
 **PyTorch:**
 
-- **Recommended Version:** 2.2.1 or later.
+- **Recommended Version:** 2.3.0 or later.
 - **Usage:** Essential for model training and inference in OpenSpliceAI.
 - **Installation Tips:**
   
@@ -216,7 +216,7 @@ Terminal Output Example
       ╚██████╔╝██║     ███████╗██║ ╚████║███████║██║     ███████╗██║╚██████╗███████╗██║  ██║██║
       ╚═════╝ ╚═╝     ╚══════╝╚═╝  ╚═══╝╚══════╝╚═╝     ╚══════╝╚═╝ ╚═════╝╚══════╝╚═╝  ╚═╝╚═╝
 
-      0.0.7
+      0.0.8
 
       usage: openspliceai [-h] {create-data,train,calibrate,transfer,predict,variant} ...
 
