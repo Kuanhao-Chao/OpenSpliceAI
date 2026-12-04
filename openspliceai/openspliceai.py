@@ -8,13 +8,16 @@ Description: Main script to run OpenSpliceAI toolkit.
 import argparse
 import sys
 from openspliceai import header
-from openspliceai.create_data import create_datafile, create_dataset, verify_h5_file
-from openspliceai.train import train
-# from openspliceai.test import test
-from openspliceai.calibrate import calibrate
-from openspliceai.transfer import transfer
-from openspliceai.predict import predict
-from openspliceai.variant import variant
+
+# NOTE: the subcommand packages (create_data, train, calibrate, transfer,
+# predict, variant) are imported lazily inside main()'s dispatch, NOT here. Each
+# one pulls a heavy dependency stack (torch, pandas, scikit-learn/scipy,
+# biopython, pysam, matplotlib, ...). Importing them at module load makes even
+# `openspliceai` with no arguments or `openspliceai --help` drag in the entire
+# stack, so a numpy/alias incompatibility in any single transitive dependency
+# (e.g. GitHub issue #19: a dependency reading numpy's removed `np.long`) breaks
+# the whole CLI. Deferring these imports keeps argument parsing dependency-free
+# and scopes each subcommand's imports to when that subcommand actually runs.
 
 __VERSION__ = header.__version__
 
@@ -107,7 +110,26 @@ def parse_args_transfer(subparsers):
     parser_transfer.add_argument("--test-dataset", '-test', type=str, required=True, help="Path to the testing dataset")
     parser_transfer.add_argument("--loss", '-l', type=str, default='cross_entropy_loss', choices=["cross_entropy_loss", "focal_loss"], help="Loss function for fine-tuning")
     parser_transfer.add_argument("--unfreeze-all", '-A', action='store_true', default=False, help='Unfreeze all layers for fine-tuning (default: freeze all but the last --unfreeze residual units)')
-    parser_transfer.add_argument("--unfreeze", '-u', type=int, default=1, help="Number of layers to unfreeze for fine-tuning")
+    parser_transfer.add_argument("--unfreeze", '-u', type=int, default=1, help="Number of residual units (from the output end) to unfreeze for fine-tuning. Tip: on narrow data, prefer progressive unfreezing -- start small (e.g. 2) and increase across successive transfer rounds (each resuming from the previous round's checkpoint via --pretrained-model) while watching --genomic-eval-dataset, instead of --unfreeze-all.")
+    # --- Catastrophic-forgetting mitigation (all optional, default-off; see docs) ---
+    parser_transfer.add_argument("--weight-decay", type=float, default=0.01,
+                                 help="AdamW weight decay. Default 0.01 decays every trainable weight toward zero each step, which erodes pretrained splice features when finetuning on narrow data; set 0 (or use --l2sp) to reduce catastrophic forgetting.")
+    parser_transfer.add_argument("--l2sp", type=float, default=0.0,
+                                 help="L2-SP regularization strength: penalize drift of trainable weights away from the pretrained weights (toward the starting point instead of toward zero). 0 (default) disables. Only active alongside a distillation teacher (--distill-weight>0), whose weights serve as the reference.")
+    parser_transfer.add_argument("--genomic-eval-dataset", type=str, default=None,
+                                 help="Held-out genomic HDF5 (e.g. MANE test-chromosome shards). PURE MEASUREMENT, not training: if set, after each epoch the model is evaluated on this set in eval mode (no loss, no gradient, no effect on training or checkpoints) and donor/acceptor AUPRC + top-k are appended to LOG/GENOMIC/ -- a per-epoch 'forgetting curve' for canonical genomic splice sites. Distinct from --test-dataset (which is your fine-tuning distribution). Off by default.")
+    parser_transfer.add_argument("--rehearsal-dataset", type=str, default=None,
+                                 help="Genomic HDF5 (e.g. a MANE dataset_train_*.h5 created at the same flanking size) used for experience replay. CHANGES TRAINING: its shards (with their true labels) are interleaved with the training shards, so part of every epoch's gradient comes from genome-wide data and the model can't drift off it. Pair with --rehearsal-shards to set the mix ratio. Off by default.")
+    parser_transfer.add_argument("--rehearsal-shards", type=int, default=-1,
+                                 help="Number of genomic anchor shards from --rehearsal-dataset to interleave (-1 = all). Controls the rehearsal mix ratio.")
+    parser_transfer.add_argument("--distill-weight", type=float, default=0.0,
+                                 help="Weight (lambda) for the knowledge-distillation / Learning-without-Forgetting auxiliary loss. Each step adds lambda * cross-entropy(teacher_soft_targets, student) on genomic anchor windows so the student keeps the pretrained model's genome-wide predictions. 0 (default) disables. Typical 0.1-1.0.")
+    parser_transfer.add_argument("--distill-teacher", type=str, default=None,
+                                 help="Frozen teacher checkpoint for the distillation loss. Defaults to --pretrained-model when --distill-weight>0.")
+    parser_transfer.add_argument("--distill-shards", type=str, default=None,
+                                 help="Genomic anchor HDF5 the teacher scores each step to provide soft targets (no labels needed). Required when --distill-weight>0; may reuse --genomic-eval-dataset.")
+    parser_transfer.add_argument("--distill-batch-size", type=int, default=-1,
+                                 help="Batch size for the genomic anchor (distillation) loader (-1 = same as the training batch size). Lower it if running the teacher + student together exhausts GPU memory at large flanking sizes.")
 
 
 def parse_args_predict(subparsers):
@@ -199,19 +221,26 @@ Deep learning framework that decodes splicing across species
     args = parse_args(arglist)
     
     if args.command == 'create-data':
+        from openspliceai.create_data import create_datafile, create_dataset, verify_h5_file
         create_datafile.create_datafile(args)
         create_dataset.create_dataset(args)
         if args.verify_h5:
             verify_h5_file.verify_h5(args)
     elif args.command == 'train':
+        from openspliceai.train import train
         train.train(args)
     # elif args.command == 'test':
+    #     from openspliceai.test import test
     #     test.test(args)
     elif args.command == 'calibrate':
+        from openspliceai.calibrate import calibrate
         calibrate.calibrate(args)
     elif args.command == 'transfer':
+        from openspliceai.transfer import transfer
         transfer.transfer(args)
     elif args.command == 'predict':
+        from openspliceai.predict import predict
         predict.predict_cli(args)
     elif args.command == 'variant':
+        from openspliceai.variant import variant
         variant.variant(args)

@@ -70,7 +70,7 @@ Annotates VCF files with delta scores and positions to evaluate the impact of ge
 <pre><code>pip install openspliceai</code></pre>
 <p>or from <strong>Bioconda</strong> (make sure the <code>conda-forge</code> and <code>bioconda</code> channels are enabled):</p>
 <pre><code>conda install -c conda-forge -c bioconda openspliceai</code></pre>
-<p>See the <a class="reference external" href="https://khchao.com/OpenSpliceAI/content/installation.html#installation">Installation Guide</a> for GPU/CUDA setup and other options.</p>
+<p>See the <a class="reference external" href="https://khchao.com/OpenSpliceAI/content/installation.html#installation">Installation Guide</a> for GPU/CUDA setup, editable/development installs, and other options.</p>
 <div class="line-block">
 <div class="line"><br></div>
 </div>

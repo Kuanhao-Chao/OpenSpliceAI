@@ -52,13 +52,13 @@ This command installs third‐party libraries including:
 
    * python >= 3.9.0
    * h5py >= 3.9.0
-   * numpy >= 1.24.4
+   * numpy >= 2.0.0
    * gffutils >= 0.12
    * pysam >= 0.22.0
-   * pandas >= 1.5.3
+   * pandas >= 2.2.2
    * pyfaidx >= 0.8.1.1
    * tqdm >= 4.65.2
-   * torch >= 2.2.1
+   * torch >= 2.3.0
    * scikit-learn >= 1.4.1.post1
    * biopython >= 1.83
    * matplotlib >= 3.8.3
@@ -69,7 +69,12 @@ This command installs third‐party libraries including:
 .. admonition:: Version Warning
    :class: important
 
-   If your numpy version is >= 1.25.0, it requires Python >= 3.9. For further guidance, please refer to the scientific python ecosystem coordination guideline `SPEC 0 <https://scientific-python.org/specs/spec-0000/>`_.
+   OpenSpliceAI requires **numpy >= 2.0** (paired with **torch >= 2.3**). numpy removed
+   ``np.long`` in 1.24 and re-added it in 2.0, so installing into an environment pinned to
+   numpy 1.24–1.26 can surface ``module 'numpy' has no attribute 'long'`` from a numpy-2-era
+   dependency that reads it; the ``>= 2.0`` floor keeps the whole stack on one side of that gap.
+   numpy 2.x requires Python >= 3.9 — for further guidance see the scientific python ecosystem
+   coordination guideline `SPEC 0 <https://scientific-python.org/specs/spec-0000/>`_.
 
 |
 
@@ -112,6 +117,34 @@ Alternatively, install OpenSpliceAI from source by cloning the GitHub repository
    git clone https://github.com/Kuanhao-Chao/OpenSpliceAI.git
    cd OpenSpliceAI
    python setup.py install
+
+|
+
+Install the development (devel) version
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+The ``devel`` branch tracks the latest integration work (currently ``0.0.8.dev0``) and may include
+features not yet in a tagged release. It is a **pre-release** build and can be less stable than PyPI/Bioconda.
+
+Install it directly with pip:
+
+.. code-block:: bash
+
+   pip install "git+https://github.com/Kuanhao-Chao/OpenSpliceAI.git@devel"
+
+Or, for development, clone the ``devel`` branch and install it **editable** with the dev tooling
+(pytest, pytest-cov, ruff, pre-commit):
+
+.. code-block:: bash
+
+   git clone --branch devel https://github.com/Kuanhao-Chao/OpenSpliceAI.git
+   cd OpenSpliceAI
+   pip install -e '.[dev]'
+
+Verify the build — the startup banner prints the installed version:
+
+.. code-block:: bash
+
+   openspliceai --help     # banner shows 0.0.8.dev0
 
 |
 
