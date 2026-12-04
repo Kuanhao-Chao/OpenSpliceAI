@@ -144,6 +144,51 @@ def test_biotype_protein_coding_excludes_lncRNA(tmp_path):
     )
     assert nc[0] == ["g6"]
 
+    both = cdf.get_sequences_and_labels(
+        db, str(out), seq_dict, _all_chroms(seq_dict), "test",
+        parse_type="canonical", biotype="all",
+        canonical_only=False, write_fasta=False,
+    )
+    assert "g1" in both[0] and "g6" in both[0]
+
+
+def test_create_dataset_supports_all_and_non_coding_biotypes(tmp_path):
+    """create_dataset and verify_h5 must work for --biotype all and --biotype non-coding."""
+    import types
+    import h5py
+    from openspliceai.create_data import create_dataset as cds
+    from openspliceai.create_data import verify_h5_file as vh5
+
+    fasta, gff = write_mini_genome_and_gff(tmp_path)
+    for biotype in ("all", "non-coding"):
+        out = tmp_path / f"run_{biotype}"
+        out.mkdir()
+        args = types.SimpleNamespace(
+            annotation_gff=gff,
+            genome_fasta=fasta,
+            output_dir=str(out),
+            parse_type="canonical",
+            biotype=biotype,
+            chr_split="test",
+            split_method="random",
+            val_split_ratio=0.1,
+            split_ratio=0.8,
+            canonical_only=False,
+            flanking_size=80,
+            verify_h5=True,
+            remove_paralogs=False,
+            min_identity=0.8,
+            min_coverage=0.5,
+            write_fasta=False,
+        )
+        cdf.create_datafile(args)
+        cds.create_dataset(args)
+        vh5.verify_h5(args)
+        ds_path = out / "dataset_test.h5"
+        assert ds_path.exists()
+        with h5py.File(ds_path, "r") as hf:
+            assert "X0" in hf and "Y0" in hf
+
 
 def test_two_exon_gene_marks_donor_and_acceptor(tmp_path):
     """The mini two-gene DB (one + and one - strand, each 2 exons) marks both labels."""

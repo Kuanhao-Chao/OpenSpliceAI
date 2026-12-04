@@ -34,43 +34,46 @@ def remove_paralogous_sequences(train_data, test_data, min_identity, min_coverag
     # Create a mappy index from the training sequences
     print("\tCreating mappy index from training sequences...")
     try:
-        aligner = mp.Aligner(temp_filename, preset="map-ont")
-        if not aligner:
-            raise Exception("\tFailed to load/build index")
-    except Exception as e:
-        logging.error(f"\tError creating mappy aligner: {str(e)}")
-        os.unlink(temp_filename)
-        return train_data, test_data
-    filtered_test_data = [[] for _ in range(len(test_data))]
-    paralogous_count = 0
-    total_count = len(test_data[5])
-    fw = open(os.path.join(output_dir, f"removed_paralogs_{exp}.txt"), "w")
-    print("\tStarting to process test sequences...")
-    for i in range(total_count):  # Iterate over test sequences
-        test_seq = test_data[5][i]
-        is_paralogous = False
-        for hit in aligner.map(test_seq):
-            identity = hit.mlen / hit.blen
-            coverage = hit.blen / len(test_seq)
-            fw.write(f"{test_data[0][i]}\t{identity}\t{coverage}\n")
-            if identity >= min_identity and coverage >= min_coverage:
-                # fw.write(f"{test_data[0][i]}\t{identity}\t{coverage}\n")
-                print(f"\t\tParalogs detected: Identity: {identity}, Coverage: {coverage}")
-                is_paralogous = True
-                paralogous_count += 1
-                break
-        if not is_paralogous:
-            for j in range(len(test_data)):
-                filtered_test_data[j].append(test_data[j][i])
-        # Log progress every 1000 sequences
-        if (i + 1) % 1000 == 0:
-            print(f"\tProcessed {i + 1}/{total_count} sequences...")
-    print("\tParalogy removal process completed.")
-    print(f"\tNumber of paralogous sequences removed: {paralogous_count}")
-    print(f"\tFinal {exp} set size: {len(filtered_test_data[0])}")
-    print(f"\tPercentage of {exp} set removed: {(paralogous_count / total_count) * 100:.2f}%")
-    fw.close()
-    return train_data, filtered_test_data
+        try:
+            aligner = mp.Aligner(temp_filename, preset="map-ont")
+            if not aligner:
+                raise Exception("\tFailed to load/build index")
+        except Exception as e:
+            logging.error(f"\tError creating mappy aligner: {str(e)}")
+            return train_data, test_data
+        filtered_test_data = [[] for _ in range(len(test_data))]
+        paralogous_count = 0
+        total_count = len(test_data[5])
+        with open(os.path.join(output_dir, f"removed_paralogs_{exp}.txt"), "w") as fw:
+            print("\tStarting to process test sequences...")
+            for i in range(total_count):  # Iterate over test sequences
+                test_seq = test_data[5][i]
+                is_paralogous = False
+                for hit in aligner.map(test_seq):
+                    identity = hit.mlen / hit.blen
+                    coverage = hit.blen / len(test_seq)
+                    fw.write(f"{test_data[0][i]}\t{identity}\t{coverage}\n")
+                    if identity >= min_identity and coverage >= min_coverage:
+                        # fw.write(f"{test_data[0][i]}\t{identity}\t{coverage}\n")
+                        print(f"\t\tParalogs detected: Identity: {identity}, Coverage: {coverage}")
+                        is_paralogous = True
+                        paralogous_count += 1
+                        break
+                if not is_paralogous:
+                    for j in range(len(test_data)):
+                        filtered_test_data[j].append(test_data[j][i])
+                # Log progress every 1000 sequences
+                if (i + 1) % 1000 == 0:
+                    print(f"\tProcessed {i + 1}/{total_count} sequences...")
+        print("\tParalogy removal process completed.")
+        print(f"\tNumber of paralogous sequences removed: {paralogous_count}")
+        print(f"\tFinal {exp} set size: {len(filtered_test_data[0])}")
+        pct_removed = (paralogous_count / total_count) * 100 if total_count > 0 else 0.0
+        print(f"\tPercentage of {exp} set removed: {pct_removed:.2f}%")
+        return train_data, filtered_test_data
+    finally:
+        if os.path.exists(temp_filename):
+            os.unlink(temp_filename)
 
 
 def write_h5_file(output_dir, data_type, data):
@@ -78,10 +81,8 @@ def write_h5_file(output_dir, data_type, data):
     Write the data to an h5 file.
     """
     h5fname = os.path.join(output_dir, f'datafile_{data_type}.h5')
-    h5f = h5py.File(h5fname, 'w')
     dt = h5py.string_dtype(encoding='utf-8')
-    
     dataset_names = ['NAME', 'CHROM', 'STRAND', 'TX_START', 'TX_END', 'SEQ', 'LABEL']
-    for i, name in enumerate(dataset_names):
-        h5f.create_dataset(name, data=np.asarray(data[i], dtype=dt), dtype=dt)    
-    h5f.close()
+    with h5py.File(h5fname, 'w') as h5f:
+        for i, name in enumerate(dataset_names):
+            h5f.create_dataset(name, data=np.asarray(data[i], dtype=dt), dtype=dt)

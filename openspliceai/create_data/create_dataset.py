@@ -5,6 +5,7 @@ Date: 2025-03-20
 Description: Create dataset.h5 for training and testing splice site prediction models.
 """
 
+import os
 import h5py
 import numpy as np
 from tqdm import tqdm
@@ -36,12 +37,19 @@ def create_dataset(args):
         dataset_ls.append('validation')
     for dataset_type in dataset_ls:
         print(("\tProcessing %s ..." % dataset_type))
-        if args.biotype =="non-coding":
-            input_file = f"{args.output_dir}/datafile_{dataset_type}_ncRNA.h5"
-            output_file = f"{args.output_dir}/dataset_{dataset_type}_ncRNA.h5"
-        elif args.biotype =="protein-coding":
+        if args.biotype == "non-coding":
+            legacy_in = f"{args.output_dir}/datafile_{dataset_type}_ncRNA.h5"
+            if os.path.exists(legacy_in):
+                input_file = legacy_in
+                output_file = f"{args.output_dir}/dataset_{dataset_type}_ncRNA.h5"
+            else:
+                input_file = f"{args.output_dir}/datafile_{dataset_type}.h5"
+                output_file = f"{args.output_dir}/dataset_{dataset_type}.h5"
+        elif args.biotype in ("protein-coding", "all"):
             input_file = f"{args.output_dir}/datafile_{dataset_type}.h5"
             output_file = f"{args.output_dir}/dataset_{dataset_type}.h5"
+        else:
+            raise ValueError(f"Unsupported biotype: {args.biotype}")
 
         print(f"\tReading {input_file} ... ")
         with h5py.File(input_file, 'r') as h5f:

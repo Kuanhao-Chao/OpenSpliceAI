@@ -5,6 +5,7 @@ Date: 2025-03-20
 Description: Functions to process sequences to/from .h5 datasets.
 """
 
+import os
 import h5py
 import torch
 import matplotlib.pyplot as plt
@@ -26,12 +27,19 @@ def verify_h5(args):
         dataset_ls.append('test')
         dataset_ls.append('train')
     for dataset_type in dataset_ls:
-        if args.biotype =="non-coding":
-            filename = f"{args.output_dir}/dataset_{dataset_type}_ncRNA.h5"
-            figname = f"{args.output_dir}/verify_{dataset_type}_ncRNA.png"
-        elif args.biotype =="protein-coding":
+        if args.biotype == "non-coding":
+            legacy_in = f"{args.output_dir}/dataset_{dataset_type}_ncRNA.h5"
+            if os.path.exists(legacy_in):
+                filename = legacy_in
+                figname = f"{args.output_dir}/verify_{dataset_type}_ncRNA.png"
+            else:
+                filename = f"{args.output_dir}/dataset_{dataset_type}.h5"
+                figname = f"{args.output_dir}/verify_{dataset_type}.png"
+        elif args.biotype in ("protein-coding", "all"):
             filename = f"{args.output_dir}/dataset_{dataset_type}.h5"
             figname = f"{args.output_dir}/verify_{dataset_type}.png"
+        else:
+            raise ValueError(f"Unsupported biotype: {args.biotype}")
 
         print(f'Verifying {filename}...')
         with h5py.File(filename, 'r') as hf:

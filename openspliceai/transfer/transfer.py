@@ -53,7 +53,7 @@ def initialize_model_and_optim_transfer(device, flanking_size, epochs, scheduler
     #     print(f"{name}: {param.shape}", end=", ")
 
     # Load the pretrained model
-    state_dict = torch.load(pretrained_model, map_location=device)
+    state_dict = torch.load(pretrained_model, map_location=device, weights_only=True)
 
     # Filter out unnecessary keys and load matching keys into model
     model_dict = model.state_dict()
@@ -100,7 +100,7 @@ def build_frozen_teacher(device, params, teacher_path):
     with every parameter frozen (``requires_grad=False``).
     """
     teacher = SpliceAI(params['L'], params['W'], params['AR']).to(device)
-    t_state = torch.load(teacher_path, map_location=device)
+    t_state = torch.load(teacher_path, map_location=device, weights_only=True)
     t_dict = teacher.state_dict()
     t_state = {k: v for k, v in t_state.items() if k in t_dict and v.size() == t_dict[k].size()}
     teacher.load_state_dict(t_state, strict=False)
@@ -180,6 +180,8 @@ def setup_forgetting_mitigation(args, params, device, train_idxs, log_output_tra
     # --- Knowledge distillation / Learning-without-Forgetting (D1) ---
     if distill_weight and distill_weight > 0:
         if distill_shards is None:
+            for handle in open_handles:
+                handle.close()
             raise ValueError("--distill-shards is required when --distill-weight > 0")
         teacher_path = distill_teacher or args.pretrained_model
         teacher = build_frozen_teacher(device, params, teacher_path)
@@ -215,19 +217,22 @@ def transfer(args):
     device = setup_environment(args)
     model_output_base, log_output_train_base, log_output_val_base, log_output_test_base = initialize_paths(args)
     train_h5f, valid_h5f, test_h5f, batch_num = load_datasets(args)
-    train_idxs, val_idxs, test_idxs = generate_indices(train_h5f, valid_h5f, test_h5f)
-    model, optimizer, scheduler, params = initialize_model_and_optim_transfer(device, args.flanking_size, args.epochs, args.scheduler, args.pretrained_model, args.unfreeze, args.unfreeze_all, getattr(args, 'weight_decay', 0.01))
+    open_handles = []
+    try:
+        train_idxs, val_idxs, test_idxs = generate_indices(train_h5f, valid_h5f, test_h5f)
+        model, optimizer, scheduler, params = initialize_model_and_optim_transfer(device, args.flanking_size, args.epochs, args.scheduler, args.pretrained_model, args.unfreeze, args.unfreeze_all, getattr(args, 'weight_decay', 0.01))
 
-    params["RANDOM_SEED"] = args.random_seed
-    # Optional catastrophic-forgetting mitigations (genomic eval / rehearsal / distillation); all default-off.
-    train_idxs, open_handles = setup_forgetting_mitigation(args, params, device, train_idxs, log_output_train_base)
-    train_metric_files = create_metric_files(log_output_train_base)
-    valid_metric_files = create_metric_files(log_output_val_base)
-    test_metric_files = create_metric_files(log_output_test_base)
-    train_model(model, optimizer, scheduler, train_h5f, valid_h5f, test_h5f, train_idxs,
-                val_idxs, test_idxs, model_output_base, args, device, params, train_metric_files, valid_metric_files, test_metric_files)
-    train_h5f.close()
-    valid_h5f.close()
-    test_h5f.close()
-    for handle in open_handles:
-        handle.close()
+        params["RANDOM_SEED"] = args.random_seed
+        # Optional catastrophic-forgetting mitigations (genomic eval / rehearsal / distillation); all default-off.
+        train_idxs, open_handles = setup_forgetting_mitigation(args, params, device, train_idxs, log_output_train_base)
+        train_metric_files = create_metric_files(log_output_train_base)
+        valid_metric_files = create_metric_files(log_output_val_base)
+        test_metric_files = create_metric_files(log_output_test_base)
+        train_model(model, optimizer, scheduler, train_h5f, valid_h5f, test_h5f, train_idxs,
+                    val_idxs, test_idxs, model_output_base, args, device, params, train_metric_files, valid_metric_files, test_metric_files)
+    finally:
+        train_h5f.close()
+        valid_h5f.close()
+        test_h5f.close()
+        for handle in open_handles:
+            handle.close()

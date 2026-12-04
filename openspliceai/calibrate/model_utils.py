@@ -47,7 +47,7 @@ def initialize_model_and_optim(device, flanking_size, pretrained_model):
         print(f"{name}: {param.shape}", end=", ")
 
     # Load the pretrained model
-    state_dict = torch.load(pretrained_model, map_location=device)
+    state_dict = torch.load(pretrained_model, map_location=device, weights_only=True)
 
     # Filter out unnecessary keys and load matching keys into model
     model_dict = model.state_dict()
