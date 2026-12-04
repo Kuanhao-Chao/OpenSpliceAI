@@ -83,9 +83,11 @@ def test_keras_matches_original_spliceai(variant_inputs, repo_root, dist, mask):
 
         orig = _orig_get_delta(rec, orig_ann, dist, mask)
         is_mnv = len(rec.ref) > 1 and any(len(a) > 1 for a in rec.alts)
-        if is_mnv:
-            # Illumina spliceai 1.3.1 emits placeholder dots for MNVs/delins; OpenSpliceAI v0.0.8 scores them
-            assert orig and all(entry.endswith("|.|.|.|.|.|.|.|.") for entry in orig), (
+        if is_mnv and orig:
+            # Illumina spliceai 1.3.1 emits placeholder dots for in-bounds MNVs/delins;
+            # OpenSpliceAI v0.0.8 scores them numerically. (Out-of-bounds/near-end MNVs
+            # return [] in both and fall through to the exact equality assertion below.)
+            assert all(entry.endswith("|.|.|.|.|.|.|.|.") for entry in orig), (
                 f"expected Illumina placeholder dots for MNV at {rec.chrom}:{rec.pos}, got {orig}"
             )
             _assert_valid_numeric_scores(os_scores, dist)
@@ -99,8 +101,8 @@ def test_keras_matches_original_spliceai(variant_inputs, repo_root, dist, mask):
         )
         n_compared += len(os_scores)
 
-    assert n_compared >= 5  # SNV + del + ins + 2 multi-allelic (+ 60bp del when dist=500)
-    assert n_mnv >= 3       # 2->2 MNV + 3->2 and 2->3 delins (+ 60->60 MNV when dist=500)
+    assert n_compared >= 5  # SNV + del + ins + 2 multi-allelic
+    assert n_mnv >= 2       # in-bounds MNVs/delins (3 at dist=50; 2 at dist=500 before chr end)
     if dist == 50:
         assert n_skipped == 2
     else:
