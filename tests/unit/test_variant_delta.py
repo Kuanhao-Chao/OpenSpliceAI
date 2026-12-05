@@ -127,8 +127,9 @@ def test_mask_runs_and_keeps_ten_fields_all_records(pytorch_annotator):
         for s in scores:
             assert len(s.split("|")) == 10
             total += 1
-    # SNV(1) + del(1) + ins(1) + multiallelic(2) + 3 MNVs(1 each) == 8 scores total
-    assert total == 8
+    # SNV(1) + del(1) + ins(1) + multiallelic(2) + 3 MNVs(1 each) + long deletion(1)
+    # + long-MNV placeholder(1) == 10 annotations total
+    assert total == 10
 
 
 def test_ref_allele_longer_than_window_is_skipped(pytorch_annotator, tmp_path):
@@ -148,7 +149,7 @@ def test_ref_allele_longer_than_window_is_skipped(pytorch_annotator, tmp_path):
     big_vcf = tmp_path / "big_ref.vcf"
     big_vcf.write_text(
         "##fileformat=VCFv4.2\n"
-        "##contig=<ID=chr_test,length=12000>\n"
+        "##contig=<ID=chr_test,length=14000>\n"
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
         f"chr_test\t{pos}\t.\t{ref_allele}\t{ref_allele[0]}\t.\t.\t.\n"
     )
@@ -158,22 +159,117 @@ def test_ref_allele_longer_than_window_is_skipped(pytorch_annotator, tmp_path):
     assert scores == []
 
 
-def test_ref_allele_in_reshape_gap_is_skipped_not_crashed(pytorch_annotator):
-    """REF alleles longer than the reshape can realign (dist_var+1 < ref_len <= 2*dist_var) are
-    skipped, not crashed. These lengths pass the old ``> 2*dist_var`` guard but overrun the score
-    realignment -- a large deletion empties the max-slice (np.max ValueError) and an equal-length
-    MNV overruns cov (concatenate shape mismatch) -- so both must now return []. Fixture records
-    [7] (60->1 deletion) and [8] (60->60 MNV).
-    """
+def _aligned_windows(annotator, rec, dist_var, flank, ext, align=True):
+    """Run the annotator's (single) model on the REF window and on the ALT window built by
+    ``_alt_sequence(..., ext)``; return (y_ref, aligned y_alt or None, raw ALT output length)."""
+    import torch
+
+    from openspliceai.variant.utils import (
+        _align_alt_scores, _alt_sequence, normalise_chrom, one_hot_encode,
+    )
+
+    cov = 2 * dist_var + 1
+    wid = flank + cov
+    _genes, _strands, idxs = annotator.get_name_and_strand(rec.chrom, rec.pos)
+    chrom = normalise_chrom(rec.chrom, list(annotator.ref_fasta.keys())[0])
+    seq = annotator.ref_fasta[chrom][rec.pos - wid // 2 - 1: rec.pos + wid // 2].seq
+    dist_ann = annotator.get_pos_data(idxs[0], rec.pos)
+    pad = [max(wid // 2 + dist_ann[0], 0), max(wid // 2 - dist_ann[1], 0)]
+    x_ref = "N" * pad[0] + seq[pad[0]: wid - pad[1]] + "N" * pad[1]
+    x_alt = _alt_sequence(x_ref, annotator, chrom, rec.pos, wid, dist_ann, len(rec.ref), rec.alts[0], ext)
+
+    def run(x):
+        t = torch.tensor(one_hot_encode(x)[None, :].transpose(0, 2, 1), dtype=torch.float32)
+        with torch.no_grad():
+            return annotator.models[0](t).permute(0, 2, 1).numpy()
+
+    y_ref, y_alt = run(x_ref), run(x_alt)
+    aligned = _align_alt_scores(y_alt, cov, len(rec.ref), len(rec.alts[0]), ext) if align else None
+    return y_ref, aligned, y_alt.shape[1]
+
+
+def test_long_deletion_is_scored_not_skipped(pytorch_annotator):
+    """A deletion removing more than dist_var bases (fixture record [7]: 60->1 at dist_var=50)
+    is scored into one numeric 10-field record (v0.0.8 pre-release skipped it; Illumina
+    SpliceAI 1.3.1 and v0.0.7 scored it with zero-filled ALT scores)."""
     from openspliceai.variant.utils import get_delta_scores
     annotator, ref, ann, vcf = pytorch_annotator
-    recs = _records(vcf)
+    rec = _records(vcf)[7]
+    assert len(rec.ref) == 60 and len(rec.alts[0]) == 1
 
-    for idx in (7, 8):
-        rec = recs[idx]
-        assert 51 < len(rec.ref) <= 100          # in the gap: passes old guard, fails reshape
-        scores = get_delta_scores(rec, annotator, dist_var=50, mask=0, flanking_size=80)
-        assert scores == [], idx
+    scores = get_delta_scores(rec, annotator, dist_var=50, mask=0, flanking_size=80)
+    assert len(scores) == 1
+    fields = scores[0].split("|")
+    assert fields[:2] == [rec.alts[0], "GENE1"]
+    for f in fields[2:6]:
+        assert 0.0 <= float(f) <= 1.0
+    for f in fields[6:10]:
+        assert -50 <= int(f) <= 50
+
+
+def test_long_mnv_gets_placeholder_not_dropped(pytorch_annotator):
+    """An MNV too long to realign (fixture record [8]: 60->60 at dist_var=50) keeps the
+    Illumina SpliceAI / v0.0.7 '.' placeholder instead of silently disappearing."""
+    from openspliceai.variant.utils import get_delta_scores
+    annotator, ref, ann, vcf = pytorch_annotator
+    rec = _records(vcf)[8]
+    assert len(rec.ref) == 60 and len(rec.alts[0]) == 60
+
+    scores = get_delta_scores(rec, annotator, dist_var=50, mask=0, flanking_size=80)
+    assert scores == [f"{rec.alts[0]}|GENE1|.|.|.|.|.|.|.|."]
+
+
+def test_long_deletion_alt_window_has_no_zero_filled_upstream_bases(pytorch_annotator):
+    """Known-answer check of the long-deletion fix at the score-array level (60->1, dist_var=50).
+
+    * The classic (Illumina) ALT window is too short: its output (cov - 59 = 42 positions)
+      stops before the variant at index cov//2 = 50 -- the source of the zero-fill artifact.
+    * The extended ALT window yields real probabilities for the anchor and every upstream
+      position, zeros only for the deleted downstream span, and -- wherever the model's
+      receptive field does not reach the deletion -- exactly the REF prediction.
+    """
+    import numpy as np
+
+    annotator, ref, ann, vcf = pytorch_annotator
+    rec = _records(vcf)[7]
+    dist_var, flank = 50, 80
+    cov = 2 * dist_var + 1
+    del_len = len(rec.ref) - 1
+
+    _y_ref, _unused, classic_len = _aligned_windows(annotator, rec, dist_var, flank, ext=0, align=False)
+    assert classic_len == cov - del_len < cov // 2 + 1
+
+    y_ref, y_alt, ext_len = _aligned_windows(annotator, rec, dist_var, flank, ext=del_len)
+    assert ext_len == cov and y_alt.shape == (1, cov, 3)
+    np.testing.assert_allclose(y_alt[0, : cov // 2 + 1].sum(axis=1), 1.0, atol=1e-4)
+    assert not y_alt[0, cov // 2 + 1:].any()
+    untouched = cov // 2 + 1 - flank // 2           # receptive field ends before the deletion
+    np.testing.assert_allclose(y_alt[0, :untouched], y_ref[0, :untouched], atol=1e-6)
+
+
+@pytest.mark.parametrize("del_len", [1, 25, 50])
+def test_extended_alt_window_reproduces_classic_for_short_deletions(pytorch_annotator, tmp_path, del_len):
+    """For deletions the classic construction handles (deleted length <= dist_var), building
+    the ALT window with the long-deletion extension gives the same aligned scores. This pins the
+    extension's flank fetch, N-masking and realignment to Illumina SpliceAI's construction."""
+    import numpy as np
+    import pysam
+
+    annotator, ref, ann, vcf = pytorch_annotator
+    pos = 7000
+    ref_allele = annotator.ref_fasta["chr_test"][pos - 1: pos + del_len].seq.upper()
+    path = tmp_path / "short_del.vcf"
+    path.write_text(
+        "##fileformat=VCFv4.2\n##contig=<ID=chr_test,length=14000>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        f"chr_test\t{pos}\t.\t{ref_allele}\t{ref_allele[0]}\t.\t.\t.\n"
+    )
+    rec = next(iter(pysam.VariantFile(str(path))))
+
+    _r, classic, _ = _aligned_windows(annotator, rec, 50, 80, ext=0)
+    _r, extended, _ = _aligned_windows(annotator, rec, 50, 80, ext=del_len)
+    assert classic.shape == extended.shape == (1, 101, 3)
+    np.testing.assert_allclose(extended, classic, atol=1e-6)
 
 
 # ---------------------------------------------------------------------------------------

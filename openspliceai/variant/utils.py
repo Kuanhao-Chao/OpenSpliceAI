@@ -405,6 +405,80 @@ def normalise_chrom(source, target):
 
     return source  # Return source as is if both or neither have 'chr' prefix
 
+def _long_deletion_extension(ref_len, alt_len, dist_var):
+    """Extra right-flank bases needed to score a deletion longer than ``dist_var``.
+
+    A deletion shortens the ALT input window by ``del_len = ref_len - alt_len`` bases.
+    While ``del_len <= dist_var`` the ALT model output still reaches the variant and
+    the original Illumina SpliceAI realignment is exact. For longer deletions the
+    shortened ALT output stops *before* the variant, so Illumina SpliceAI 1.3.1 (and
+    OpenSpliceAI <= 0.0.7) zero-filled the ALT scores of bases that still exist just
+    upstream of the deletion. Those deletions get ``del_len`` extra right-flank bases
+    so the ALT window keeps its full width and every position is really predicted.
+
+    Returns 0 for every other variant class (SNVs, insertions, deletions with
+    ``del_len <= dist_var``, MNVs/delins), whose model inputs are left unchanged.
+    """
+    del_len = ref_len - alt_len
+    if ref_len > 1 and alt_len == 1 and del_len > dist_var:
+        return del_len
+    return 0
+
+
+def _alt_sequence(x_ref, ann, chrom, pos, wid, dist_ann, ref_len, alt, ext):
+    """Build the ALT input sequence for one (variant, allele, gene).
+
+    ``ext`` comes from :func:`_long_deletion_extension`. With ``ext == 0`` this is the
+    classic SpliceAI construction. With ``ext > 0`` the REF window is extended by
+    ``ext`` bases on the right before the deletion is applied, so the ALT window stays
+    ``wid`` long. The extension follows the same masking rule as the REF window:
+    bases past the transcript end -- or past the chromosome end -- become ``N``.
+    """
+    if ext == 0:
+        return x_ref[: wid // 2] + alt + x_ref[wid // 2 + ref_len:]
+    try:
+        tail = ann.ref_fasta[chrom][pos + wid // 2: pos + wid // 2 + ext].seq
+    except (IndexError, ValueError):
+        tail = ''
+    tail = tail + 'N' * (ext - len(tail))
+    extended = x_ref + tail
+    keep = max(wid // 2 + dist_ann[1] + 1, 0)       # window indices at/before the transcript end
+    if keep < len(extended):
+        extended = extended[:keep] + 'N' * (len(extended) - keep)
+    return extended[: wid // 2] + alt + extended[wid // 2 + ref_len:]
+
+
+def _align_alt_scores(y_alt, cov, ref_len, alt_len, ext):
+    """Realign ALT scores (1, L, 3) onto the REF window coordinates (1, cov, 3).
+
+    * SNVs: unchanged.
+    * Insertions, deletions with ``ref_len <= dist_var + 1``, and MNVs/delins with
+      ``ref_len <= dist_var + 1``: the max-block collapses the ALT allele onto its
+      anchor position and the zero-block stands in for the deleted REF bases. For
+      deletions and insertions this is algebraically identical to Illumina SpliceAI.
+    * Deletions scored on an extended ALT window (``ext`` = deleted length > 0): the
+      anchor and everything upstream are real predictions, the deleted REF positions
+      are zero, and any downstream positions that survive the deletion follow. For
+      ``ext <= cov // 2`` this reproduces the classic realignment exactly; for longer
+      deletions every downstream window position lies inside the deleted span.
+    """
+    if ext:
+        kept = max(cov // 2 - ext, 0)   # downstream window positions that survive the deletion
+        return np.concatenate([
+            y_alt[:, : cov // 2 + 1],
+            np.zeros((1, min(ext, cov // 2), 3)),
+            y_alt[:, cov // 2 + 1 : cov // 2 + 1 + kept],
+        ], axis=1)
+    if ref_len > 1 or alt_len > 1:
+        return np.concatenate([
+            y_alt[:, : cov // 2],
+            np.max(y_alt[:, cov // 2 : cov // 2 + alt_len], axis=1)[:, None, :],
+            np.zeros((1, ref_len - 1, 3)),
+            y_alt[:, cov // 2 + alt_len:]
+        ], axis=1)
+    return y_alt
+
+
 def get_delta_scores(record, ann, dist_var, mask, flanking_size=10000, precision=2):
     """
     Calculate delta scores for variant impacts on splice sites.
@@ -456,11 +530,9 @@ def get_delta_scores(record, ann, dist_var, mask, flanking_size=10000, precision
         logging.warning('Skipping record (near chromosome end): {}'.format(record))
         return delta_scores
 
-    # Skip records whose reference allele is too long for the score reshape to
-    # realign. The reshape below only stays cov-length when ref_len <= dist_var + 1;
-    # beyond that the max-slice empties (deletions) or the output overruns cov (MNVs),
-    # which would raise rather than score. dist_var == cov // 2.
-    if len(record.ref) > dist_var + 1:
+    # Skip records with a reference allele longer than the scoring window
+    # (same threshold as Illumina SpliceAI and OpenSpliceAI <= 0.0.7).
+    if len(record.ref) > 2 * dist_var:
         logging.warning('Skipping record (ref too long): {}'.format(record))
         return delta_scores
 
@@ -474,15 +546,24 @@ def get_delta_scores(record, ann, dist_var, mask, flanking_size=10000, precision
             if '<' in record.alts[j] or '>' in record.alts[j]:
                 continue
 
-            # Calculate position-related distances
-            dist_ann = ann.get_pos_data(idxs[i], record.pos)
-            pad_size = [max(wid // 2 + dist_ann[0], 0), max(wid // 2 - dist_ann[1], 0)]
             ref_len = len(record.ref)
             alt_len = len(record.alts[j])
 
+            # MNVs/delins can only be realigned when ref_len <= dist_var + 1 (beyond
+            # that the max-block reshape overruns the window); longer ones keep the
+            # Illumina SpliceAI / OpenSpliceAI <= 0.0.7 '.' placeholder.
+            if ref_len > 1 and alt_len > 1 and ref_len > dist_var + 1:
+                delta_scores.append("{}|{}|.|.|.|.|.|.|.|.".format(record.alts[j], genes[i]))
+                continue
+
+            # Calculate position-related distances
+            dist_ann = ann.get_pos_data(idxs[i], record.pos)
+            pad_size = [max(wid // 2 + dist_ann[0], 0), max(wid // 2 - dist_ann[1], 0)]
+            ext = _long_deletion_extension(ref_len, alt_len, dist_var)
+
             # Construct reference and alternative sequences with padding
             x_ref = 'N' * pad_size[0] + seq[pad_size[0]: wid - pad_size[1]] + 'N' * pad_size[1]
-            x_alt = x_ref[: wid // 2] + str(record.alts[j]) + x_ref[wid // 2 + ref_len:]
+            x_alt = _alt_sequence(x_ref, ann, chrom, record.pos, wid, dist_ann, ref_len, str(record.alts[j]), ext)
 
             # One-hot encode the sequences
             x_ref = one_hot_encode(x_ref)[None, :]
@@ -547,21 +628,10 @@ def get_delta_scores(record, ann, dist_var, mask, flanking_size=10000, precision
             if y_ref.shape[1] > cov:
                 start_idx = wid // 2 - cov // 2
                 y_ref = y_ref[:, start_idx : start_idx + cov, :]
-                y_alt = y_alt[:, start_idx : start_idx + cov + alt_len - ref_len, :]
+                y_alt = y_alt[:, start_idx : start_idx + cov + alt_len - ref_len + ext, :]
 
-
-            # Adjust the alternative sequence scores for indels/MNVs so y_alt aligns
-            # with y_ref. The max-block collapses to a single position when alt_len==1
-            # and the zero-block vanishes when ref_len==1, so this one expression covers
-            # deletions, insertions, and MNVs alike. SNVs (ref_len==alt_len==1) need no
-            # reshaping and are skipped.
-            if ref_len > 1 or alt_len > 1:
-                y_alt = np.concatenate([
-                    y_alt[:, : cov // 2],
-                    np.max(y_alt[:, cov // 2 : cov // 2 + alt_len], axis=1)[:, None, :],
-                    np.zeros((1, ref_len - 1, 3)),
-                    y_alt[:, cov // 2 + alt_len:]
-                ], axis=1)
+            # Realign the ALT scores onto the REF window (indels, MNVs, long deletions).
+            y_alt = _align_alt_scores(y_alt, cov, ref_len, alt_len, ext)
 
             # Concatenate the reference and alternative scores
             y = np.concatenate([y_ref, y_alt])
@@ -704,7 +774,7 @@ def get_delta_scores_batched(records, ann, dist_var, mask, flanking_size=10000, 
             if len(seq) != wid:
                 logging.warning('Skipping record (near chromosome end): {}'.format(record))
                 continue
-            if len(record.ref) > dist_var + 1:   # see get_delta_scores: reshape needs ref_len <= dist_var + 1
+            if len(record.ref) > 2 * dist_var:   # same threshold as get_delta_scores / Illumina SpliceAI
                 logging.warning('Skipping record (ref too long): {}'.format(record))
                 continue
 
@@ -715,13 +785,18 @@ def get_delta_scores_batched(records, ann, dist_var, mask, flanking_size=10000, 
                     if '<' in record.alts[j] or '>' in record.alts[j]:
                         continue
 
-                    dist_ann = ann.get_pos_data(idxs[i], record.pos)
-                    pad_size = [max(wid // 2 + dist_ann[0], 0), max(wid // 2 - dist_ann[1], 0)]
                     ref_len = len(record.ref)
                     alt_len = len(record.alts[j])
+                    if ref_len > 1 and alt_len > 1 and ref_len > dist_var + 1:   # see get_delta_scores
+                        entries.append("{}|{}|.|.|.|.|.|.|.|.".format(record.alts[j], genes[i]))
+                        continue
+
+                    dist_ann = ann.get_pos_data(idxs[i], record.pos)
+                    pad_size = [max(wid // 2 + dist_ann[0], 0), max(wid // 2 - dist_ann[1], 0)]
+                    ext = _long_deletion_extension(ref_len, alt_len, dist_var)
 
                     x_ref = 'N' * pad_size[0] + seq[pad_size[0]: wid - pad_size[1]] + 'N' * pad_size[1]
-                    x_alt = x_ref[: wid // 2] + str(record.alts[j]) + x_ref[wid // 2 + ref_len:]
+                    x_alt = _alt_sequence(x_ref, ann, chrom, record.pos, wid, dist_ann, ref_len, str(record.alts[j]), ext)
                     x_ref = one_hot_encode(x_ref)[None, :].transpose(0, 2, 1)   # (1, 4, wid)
                     x_alt = one_hot_encode(x_alt)[None, :].transpose(0, 2, 1)
                     x_ref = torch.tensor(x_ref, dtype=torch.float32)
@@ -741,7 +816,7 @@ def get_delta_scores_batched(records, ann, dist_var, mask, flanking_size=10000, 
                     items.append({
                         'r': r, 'slot': slot, 'ref_idx': ref_index[rk], 'alt_idx': len(alt_list),
                         'strand': strands[i], 'gene': genes[i], 'alt': record.alts[j],
-                        'ref_len': ref_len, 'alt_len': alt_len, 'dist_ann': dist_ann,
+                        'ref_len': ref_len, 'alt_len': alt_len, 'dist_ann': dist_ann, 'ext': ext,
                     })
                     alt_list.append(x_alt[0])                                   # (4, wid)
 
@@ -779,6 +854,7 @@ def get_delta_scores_batched(records, ann, dist_var, mask, flanking_size=10000, 
                 ref_len = it['ref_len']
                 alt_len = it['alt_len']
                 dist_ann = it['dist_ann']
+                ext = it['ext']
                 y_ref = Yref[it['ref_idx']]        # (Lout, 3); ref shared across the position's alts
                 y_alt = Yalt[it['alt_idx']]
                 if it['strand'] == '-':            # reverse predictions back to genomic order
@@ -790,13 +866,9 @@ def get_delta_scores_batched(records, ann, dist_var, mask, flanking_size=10000, 
                 if y_ref.shape[1] > cov:
                     start_idx = wid // 2 - cov // 2
                     y_ref = y_ref[:, start_idx: start_idx + cov, :]
-                    y_alt = y_alt[:, start_idx: start_idx + cov + alt_len - ref_len, :]
+                    y_alt = y_alt[:, start_idx: start_idx + cov + alt_len - ref_len + ext, :]
 
-                # Single expression covering deletions, insertions, and MNVs; see get_delta_scores.
-                if ref_len > 1 or alt_len > 1:
-                    y_alt = np.concatenate([
-                        y_alt[:, : cov // 2], np.max(y_alt[:, cov // 2: cov // 2 + alt_len], axis=1)[:, None, :],
-                        np.zeros((1, ref_len - 1, 3)), y_alt[:, cov // 2 + alt_len:]], axis=1)
+                y_alt = _align_alt_scores(y_alt, cov, ref_len, alt_len, ext)   # see get_delta_scores
 
                 y = np.concatenate([y_ref, y_alt])
                 idx_pa = (y[1, :, 1] - y[0, :, 1]).argmax()

@@ -75,7 +75,7 @@ def test_multinucleotide_variant_is_scored_minus_strand(minus_annotator):
     d = os.path.dirname(_vcf)
     mnv = os.path.join(d, "mnv.vcf")
     with open(mnv, "w") as fh:
-        fh.write("##fileformat=VCFv4.2\n##contig=<ID=chr_test,length=12000>\n")
+        fh.write("##fileformat=VCFv4.2\n##contig=<ID=chr_test,length=14000>\n")
         fh.write("#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n")
         fh.write(f"chr_test\t{pos}\t.\t{ref2}\t{alt2}\t.\t.\t.\n")
     rec = next(iter(pysam.VariantFile(mnv)))
