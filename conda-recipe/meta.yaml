@@ -6,8 +6,7 @@
 # Install the released package with:
 #   conda install -c conda-forge -c bioconda openspliceai
 #
-# RELEASE TODO: after uploading the {{ version }} sdist to PyPI, replace the
-# placeholder sha256 below with the real checksum, e.g.:
+# sha256 is that of the released PyPI sdist; check with
 #   curl -sL https://pypi.io/packages/source/o/openspliceai/openspliceai-{{ version }}.tar.gz | sha256sum
 
 package:
@@ -16,7 +15,7 @@ package:
 
 source:
   url: https://pypi.io/packages/source/{{ name[0] }}/{{ name }}/{{ name }}-{{ version }}.tar.gz
-  sha256: REPLACE_WITH_PYPI_SDIST_SHA256_AFTER_0_0_8_UPLOAD
+  sha256: 15a9c6c627a7946590bd36e08f3df1655d6d03f794abd89d0719a2680eb674cb
 
 build:
   noarch: python
@@ -64,6 +63,12 @@ about:
   license_family: GPL3
   license_file: LICENSE
   summary: Deep learning framework that decodes splicing across species
+  description: |
+    OpenSpliceAI is an open-source, PyTorch-based reimplementation and extension
+    of SpliceAI for splice-site prediction. It is distributed as a single
+    `openspliceai` command with subcommands for create-data, train, transfer,
+    calibrate, predict, and variant scoring, and ships pretrained models for
+    several species.
   doc_url: https://khchao.com/OpenSpliceAI/
   dev_url: https://github.com/Kuanhao-Chao/OpenSpliceAI
 
