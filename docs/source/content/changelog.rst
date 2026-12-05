@@ -87,7 +87,9 @@ v0.0.8 (2026-12-04)
   (for example a package built against a different numpy major version) no longer breaks the
   whole CLI.
 - ``predict``: ``--predict-all`` crashed in ``generate_bed`` when the intermediate files were
-  PyTorch ``.pt`` tensors (inputs below a raised ``--hdf-threshold``); fixed. Checkpoints load with ``weights_only=True``
+  PyTorch ``.pt`` tensors (inputs below a raised ``--hdf-threshold``), and crashed while writing
+  ``predict.h5`` on recent PyTorch releases (``tuple + torch.Size`` now returns a ``torch.Size``);
+  both fixed. Checkpoints load with ``weights_only=True``
   in a deterministic (sorted) order, and a bare ``exit()`` (exit status 0) on load errors is now
   ``SystemExit(1)``.
 - ``variant``: bare ``exit()`` calls (exit status 0) on model-loading errors are now
