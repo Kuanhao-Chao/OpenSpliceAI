@@ -129,14 +129,14 @@ def parse_args_transfer(subparsers):
     parser_transfer.add_argument("--distill-shards", type=str, default=None,
                                  help="Genomic anchor HDF5 the teacher scores each step to provide soft targets (no labels needed). Required when --distill-weight>0; may reuse --genomic-eval-dataset.")
     parser_transfer.add_argument("--distill-batch-size", type=int, default=-1,
-                                 help="Batch size for the genomic anchor (distillation) loader (-1 = same as the training batch size). Lower it if running the teacher + student together exhausts GPU memory at large flanking sizes.")
+                                 help="Batch size for the genomic anchor (distillation) loader (-1 = same as the training batch size; otherwise >= 2, ideally even). Lower it if running the teacher + student together exhausts GPU memory at large flanking sizes.")
 
 
 def parse_args_predict(subparsers):
     """Register the ``predict`` subcommand and its arguments (score a FASTA and write donor/acceptor BED predictions)."""
     parser_predict = subparsers.add_parser('predict', help='Predict splice sites in a given sequence using the SpliceAI model')
     parser_predict.add_argument('--input-sequence', '-i', type=str, required=True, help="Path to FASTA file of the input sequence")
-    parser_predict.add_argument('--model', '-m', type=str, required=True, help='Path to a PyTorch SpliceAI model file')
+    parser_predict.add_argument('--model', '-m', type=str, required=True, help='Path to a PyTorch model checkpoint (.pt/.pth state_dict), or a directory of checkpoints to ensemble (every file must load, otherwise the run aborts)')
     parser_predict.add_argument('--flanking-size', '-f', type=int, required=True, choices=[80, 400, 2000, 10000], help='Sum of flanking sequence lengths on each side of input (i.e. 40+40)')
     parser_predict.add_argument('--output-dir', '-o', type=str, default="./predict_out", help='Output directory to save the data')
     parser_predict.add_argument('--annotation-file', '-a', type=str, required=False, help="Path to GFF file of coordinates for genes")
@@ -167,7 +167,7 @@ def parse_args_variant(subparsers):
                                     help='mask scores representing annotated acceptor/donor gain and '
                                         'unannotated acceptor/donor loss, defaults to 0')
     '''AM: newly added flags below vv'''
-    parser_variant.add_argument('--model', '-m', default="SpliceAI", type=str, help='Path to a SpliceAI model file, or path to a directory of SpliceAI models, or "SpliceAI" for the default model')
+    parser_variant.add_argument('--model', '-m', default="SpliceAI", type=str, help='Path to a model file, or a directory of models to ensemble (every file must load, otherwise the run aborts), or "SpliceAI" for the default Keras models')
     parser_variant.add_argument('--flanking-size', '-f', type=int, default=80, choices=[80, 400, 2000, 10000], help='Sum of flanking sequence lengths on each side of input (i.e. 40+40)')
     parser_variant.add_argument('--model-type', '-t', type=str, choices=['keras', 'pytorch'], default='pytorch', help='Type of model file (keras or pytorch)')
     parser_variant.add_argument('--precision', '-p', type=int, default=2, help='Number of decimal places to round the output scores')
