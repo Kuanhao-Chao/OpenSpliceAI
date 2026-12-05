@@ -7,6 +7,7 @@ Description: Calibrate the OpenSpliceAI model.
 
 import os
 import time
+from contextlib import ExitStack
 import torch
 from torch.nn import functional as F
 from openspliceai.train_base.utils import *
@@ -93,13 +94,13 @@ def evaluate_and_visualize(calibrated_model, data_loader, device, output_base_di
         
         prob_true, prob_pred, bin_counts = compute_calibration_curve(
             class_labels, class_probs, n_bins=30, strategy='uniform')
-        prob_true_scaled, prob_pred_scaled, _ = compute_calibration_curve(
+        prob_true_scaled, prob_pred_scaled, bin_counts_scaled = compute_calibration_curve(
             class_labels, class_probs_scaled, n_bins=30, strategy='uniform')
         
         calibration_data.append((prob_true, prob_pred, bin_counts))
-        calibration_data_scaled.append((prob_true_scaled, prob_pred_scaled, bin_counts))
+        calibration_data_scaled.append((prob_true_scaled, prob_pred_scaled, bin_counts_scaled))
         save_calibration_data(calib_data_dir, classes[i], flanking_size, prob_true, prob_pred, bin_counts, 'original')
-        save_calibration_data(calib_data_dir, classes[i], flanking_size, prob_true_scaled, prob_pred_scaled, bin_counts, 'calibrated')
+        save_calibration_data(calib_data_dir, classes[i], flanking_size, prob_true_scaled, prob_pred_scaled, bin_counts_scaled, 'calibrated')
 
     plot_calibration_curves(calibration_data, calibration_data_scaled, classes, plots_dir)
     brier_uncal, brier_cal = calculate_brier_scores(labels, probs, probs_scaled)
@@ -130,54 +131,57 @@ def calibrate(args):
     # Set up the device, datasets, and indices
     device = setup_environment(args)
     train_h5f, valid_h5f, test_h5f, batch_num = load_datasets(args)
-    train_idxs, val_idxs, test_idxs = generate_indices(train_h5f, valid_h5f, test_h5f)
-    
-    # Initialize the model
-    model, model_params = initialize_model_and_optim(device, args.flanking_size, args.pretrained_model)
+    with ExitStack() as stack:
+        for handle in (train_h5f, valid_h5f, test_h5f):
+            stack.enter_context(handle)
+        train_idxs, val_idxs, test_idxs = generate_indices(train_h5f, valid_h5f, test_h5f)
 
-    # -----------------------------
-    # NEW: Provide num_classes here
-    # (for example 3, if you know you have 3 classes)
-    # If it's variable, you can determine dynamically from the model output dimension.
-    num_classes = 3
+        # Initialize the model
+        model, model_params = initialize_model_and_optim(device, args.flanking_size, args.pretrained_model)
 
-    calibrated_model = ModelWithTemperature(model, num_classes=num_classes)
-    print("Initialized calibrated model:", calibrated_model)    
-    print("Validation indices count:", len(val_idxs))
-    print("Test indices count:", len(test_idxs))
-    
-    # Create data loaders for the validation (calibration) and test sets.
-    # val_idxs index the validation file, so the loader must read from valid_h5f.
-    validation_loader = get_validation_loader(valid_h5f, val_idxs, model_params["BATCH_SIZE"])
-    test_loader = get_validation_loader(test_h5f, test_idxs, model_params["BATCH_SIZE"])
-    
-    # Load or determine the temperature vector
-    if args.temperature_file:
-        calibrated_model.load_temperature(args.temperature_file, validation_loader, model_params)
-        # Because we have a vector, show the full array
-        print(f"Loaded temperature from {args.temperature_file}: {calibrated_model.temperature.data.cpu().numpy()}")
-    else:
-        # Calibrate
-        calibrated_model.set_temperature(validation_loader, model_params)
-        temperature_save_path = os.path.join(base_output_dir, "temperature.pt")
-        calibrated_model.save_temperature(temperature_save_path)
-        print(f"Saved calibrated temperature to {temperature_save_path}")
-    
-    # Save the temperature vector in text form
-    temperature_txt_save_path = os.path.join(base_output_dir, "temperature.txt")
-    with open(temperature_txt_save_path, 'w') as f:
-        f.write(str(calibrated_model.temperature.data.cpu().numpy()))
-    
-    # Save the full calibrated model (including the temperature vector)
-    model_save_path = os.path.join(base_output_dir, "calibrated_model.pt")
-    torch.save(calibrated_model, model_save_path)
-    print(f"Calibrated model saved to: {model_save_path}")
-    
-    # Evaluate and visualize on the validation set
-    evaluate_and_visualize(calibrated_model, validation_loader, device, calibration_output_dir, "validation", model_params, args.flanking_size)
-    
-    # Evaluate and visualize on the test set
-    evaluate_and_visualize(calibrated_model, test_loader, device, calibration_output_dir, "test", model_params, args.flanking_size)
-    
-    end_time = time.time()
-    print(f"\nTotal calibration and evaluation time: {end_time - start_time:.2f} seconds")
+        # -----------------------------
+        # NEW: Provide num_classes here
+        # (for example 3, if you know you have 3 classes)
+        # If it's variable, you can determine dynamically from the model output dimension.
+        num_classes = 3
+
+        calibrated_model = ModelWithTemperature(model, num_classes=num_classes).to(device)
+        print("Initialized calibrated model:", calibrated_model)
+        print("Validation indices count:", len(val_idxs))
+        print("Test indices count:", len(test_idxs))
+
+        # Create data loaders for the validation (calibration) and test sets.
+        # val_idxs index the validation file, so the loader must read from valid_h5f.
+        validation_loader = get_validation_loader(valid_h5f, val_idxs, model_params["BATCH_SIZE"])
+        test_loader = get_validation_loader(test_h5f, test_idxs, model_params["BATCH_SIZE"])
+
+        # Load or determine the temperature vector
+        if args.temperature_file:
+            calibrated_model.load_temperature(args.temperature_file, validation_loader, model_params)
+            # Because we have a vector, show the full array
+            print(f"Loaded temperature from {args.temperature_file}: {calibrated_model.temperature.data.cpu().numpy()}")
+        else:
+            # Calibrate
+            calibrated_model.set_temperature(validation_loader, model_params)
+            temperature_save_path = os.path.join(base_output_dir, "temperature.pt")
+            calibrated_model.save_temperature(temperature_save_path)
+            print(f"Saved calibrated temperature to {temperature_save_path}")
+
+        # Save the temperature vector in text form
+        temperature_txt_save_path = os.path.join(base_output_dir, "temperature.txt")
+        with open(temperature_txt_save_path, 'w') as f:
+            f.write(str(calibrated_model.temperature.data.cpu().numpy()))
+
+        # Save the full calibrated model (including the temperature vector)
+        model_save_path = os.path.join(base_output_dir, "calibrated_model.pt")
+        torch.save(calibrated_model, model_save_path)
+        print(f"Calibrated model saved to: {model_save_path}")
+
+        # Evaluate and visualize on the validation set
+        evaluate_and_visualize(calibrated_model, validation_loader, device, calibration_output_dir, "validation", model_params, args.flanking_size)
+
+        # Evaluate and visualize on the test set
+        evaluate_and_visualize(calibrated_model, test_loader, device, calibration_output_dir, "test", model_params, args.flanking_size)
+
+        end_time = time.time()
+        print(f"\nTotal calibration and evaluation time: {end_time - start_time:.2f} seconds")

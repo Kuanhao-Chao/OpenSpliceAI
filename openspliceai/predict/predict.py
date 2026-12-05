@@ -559,33 +559,39 @@ def load_pytorch_models(model_path, device, SL, CL):
     # Load all model state dicts given the supplied model path
     if os.path.isdir(model_path):
         # Find all '*.pth' and '*.pt' files in the directory
-        model_files = glob.glob(os.path.join(model_path, '*.pth')) + glob.glob(os.path.join(model_path, '*.pt')) # gets all PyTorch models from supplied directory
+        model_files = sorted(
+            glob.glob(os.path.join(model_path, '*.pth'))
+            + glob.glob(os.path.join(model_path, '*.pt'))
+        )  # gets all PyTorch models from supplied directory
         if not model_files:
             print(f"\t[ERR] No PyTorch model files found in directory: {model_path}")
-            exit()
+            raise SystemExit(1)
             
+        # Every *.pt/*.pth file in the directory is an ensemble member: if any one fails to
+        # load, abort rather than silently predicting with a smaller ensemble.
         models = []
         for model_file in model_files:
             try:
-                model = torch.load(model_file, map_location=device)
-                models.append(model)
+                model = torch.load(model_file, map_location=device, weights_only=True)
+                models.append((model_file, model))
             except Exception as e:
-                print(f"\t[ERR] Error loading PyTorch model from file {model_file}: {e}. Skipping...")
+                print(f"\t[ERR] Error loading PyTorch model from file {model_file}: {e}. Aborting ensemble load.")
+                raise SystemExit(1) from e
                 
         if not models:
             print(f"\t[ERR] No valid PyTorch models found in directory: {model_path}")
-            exit()
+            raise SystemExit(1)
     
     elif os.path.isfile(model_path):
         try:
-            models = [torch.load(model_path, map_location=device)]
+            models = [(model_path, torch.load(model_path, map_location=device, weights_only=True))]
         except Exception as e:
             print(f"\t[ERR] Error loading PyTorch model from file {model_path}: {e}.")
-            exit()
+            raise SystemExit(1) from e
         
     else:
         print(f"\t[ERR] Invalid path: {model_path}")
-        exit()
+        raise SystemExit(1)
     
     # Load state of model to device
     # NOTE: supplied model paths should be state dicts, not model files  
@@ -597,19 +603,23 @@ def load_pytorch_models(model_path, device, SL, CL):
         f"`.../{CL}nt/` directory."
     )
 
-    for state_dict in models:
+    for model_file, state_dict in models:
         model, params = load_model(device, CL)  # loads new SpliceAI model with correct hyperparams
         try:
             model.load_state_dict(state_dict)   # loads state dict
         except RuntimeError as e:
             err_msg = str(e)
             if "size mismatch" in err_msg or "shape" in err_msg:
-                print("\t[WARN] Skipping model due to incompatible tensor shapes.")
-                print("\t[WARN] This typically happens when the checkpoint was trained with a different flanking size.")
+                print(f"\t[ERR] Cannot load {model_file}: incompatible tensor shapes. Aborting ensemble load.")
+                print("\t[ERR] This typically happens when the checkpoint was trained with a different flanking size.")
                 print(mismatch_hint)
-                continue
-            print(f"\t[ERR] Error processing model for device: {err_msg}. Skipping...")
-            continue
+                raise SystemExit(1) from e
+            print(f"\t[ERR] Error processing model {model_file}: {err_msg}. Aborting ensemble load.")
+            raise SystemExit(1) from e
+        except (TypeError, KeyError, AttributeError) as e:
+            # e.g. a temperature.pt tensor or other non-state-dict file in a model directory
+            print(f"\t[ERR] {model_file} is not an OpenSpliceAI model state_dict ({e}). Aborting ensemble load.")
+            raise SystemExit(1) from e
 
         model = model.to(device)                # puts model on device
         model.eval()                            # puts model in evaluation mode
@@ -617,7 +627,7 @@ def load_pytorch_models(model_path, device, SL, CL):
             
     if not loaded_models:
         print("\t[ERR] No models were successfully loaded to the device.")
-        exit()
+        raise SystemExit(1)
         
     return loaded_models, params # NOTE: returns the last params, assuming all models have the same hyperparameters
 
@@ -656,7 +666,7 @@ def flush_predictions(predictions, file_path):
             dataset.resize((dataset.shape[0] + predictions.shape[0]), axis=0)
             dataset[-predictions.shape[0]:] = predictions.numpy()
         else:
-            maxshape = (None,) + predictions.shape[1:]
+            maxshape = (None,) + tuple(predictions.shape[1:])   # plain tuple: newer torch makes tuple + Size a Size, which rejects None
             f.create_dataset('predictions', data=predictions.numpy(), maxshape=maxshape, chunks=True)
 
 def get_prediction(models, dataset_path, device, batch_size, output_dir, flush_predict_threshold=500, debug=False):
@@ -754,7 +764,7 @@ def get_prediction(models, dataset_path, device, batch_size, output_dir, flush_p
         predict_path = f'{output_dir}predict.pt'
 
         # load all data and reshape to (N, channels, length)
-        X = torch.load(dataset_path).permute(0, 2, 1)
+        X = torch.load(dataset_path, map_location="cpu", weights_only=True).permute(0, 2, 1)
         X = X.to(torch.float32)
         ds = TensorDataset(X)
         loader = DataLoader(ds, batch_size=batch_size, shuffle=False, drop_last=False, pin_memory=True)
@@ -918,8 +928,8 @@ def generate_bed(predict_file, NAME, LEN, output_dir, threshold=1e-6, batch_ypre
         with h5py.File(predict_file, 'r') as h5f:
             batch_ypred_np = h5f['predictions'][:]
         batch_ypred = torch.tensor(batch_ypred_np)
-    elif batch_ypred is not None:
-        batch_ypred = torch.load(predict_file)
+    elif batch_ypred is None:
+        batch_ypred = torch.load(predict_file, map_location="cpu", weights_only=True)
 
     if debug:
         print('\n\t[DEBUG] generate_bed', file=sys.stderr)
@@ -1057,7 +1067,7 @@ def predict_and_write(models, dataset_path, device, batch_size, NAME, LEN, outpu
     else: # read from the PyTorch file
 
         # load all data and reshape to (N, channels, length)
-        X = torch.load(dataset_path).permute(0, 2, 1)
+        X = torch.load(dataset_path, map_location="cpu", weights_only=True).permute(0, 2, 1)
         X = X.to(torch.float32)
         ds = TensorDataset(X)
         loader = DataLoader(ds, batch_size=batch_size, shuffle=False, drop_last=False, pin_memory=True)

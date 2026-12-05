@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
-import { addAlignmentMarkers, captureDrawing, measuredAlignment, nativeBase } from './alignment';
+import { addAlignmentMarkers, captureDrawing, installDrawingCapture, measuredAlignment, nativeBase } from './alignment';
 
 const catalog = JSON.parse(await readFile(new URL('../public/catalog.json', import.meta.url), 'utf8'));
 const manifestPath = catalog.datasets[0].manifest.replace(/^\.\//, '');
@@ -176,7 +176,9 @@ test('align drawn exact columns with native bases through pan, zoom, resize and 
   try {
     const highDpi = await context.newPage(), highDpiErrors: string[] = [];
     highDpi.on('pageerror', error => highDpiErrors.push(error.message));
-    await highDpi.goto(page.url()); await captureDrawing(highDpi); await ready(highDpi);
+    // Install the recorder before the first load: a reload while the app is still fetching its
+    // reference makes WebKit report the cancelled fetch as a page error.
+    await installDrawingCapture(highDpi); await highDpi.goto(page.url()); await ready(highDpi);
     await addAlignmentMarkers(highDpi);
     evidence.push({ pixelRatio: 2, measurements: await measuredAlignment(highDpi, 1) });
     expect(highDpiErrors).toEqual([]);

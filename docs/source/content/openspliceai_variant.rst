@@ -48,14 +48,14 @@ Input Files
 
 4. **Trained Model Checkpoint(s)**
 
-   A directory or file containing one or more OpenSpliceAI model checkpoints (PyTorch ``.pt`` or Keras ``.h5``). The subcommand can average predictions across multiple models.
+   A directory or file containing one or more OpenSpliceAI model checkpoints (PyTorch ``.pt``/``.pth`` or Keras ``.h5``). Every checkpoint in a directory is an ensemble member and predictions are averaged across them. If any file in the directory fails to load (corrupt, trained with a different flanking size, or not a model ``state_dict`` such as a stray ``temperature.pt``), the run aborts with exit code 1 and names the file, rather than silently scoring with a smaller ensemble.
 
 |
 
 Output Files
 ------------
 
-The primary output is a **VCF file** with added OpenSpliceAI annotations for each variant that passes filtering. Only SNVs and simple INDELs (REF or ALT is a single base) within genes are annotated. Variants in multiple genes have separate predictions for each gene. Each variant line in the annotated VCF contains a string in the ``INFO`` field with the format:
+The primary output is a **VCF file** (plain ``.vcf`` or BGZF-compressed ``.vcf.gz`` / ``.bgz``) with added OpenSpliceAI annotations for each variant that passes filtering. Regular filesystem outputs are written to a sibling temporary file, structurally validated, and atomically published via ``os.replace`` so interrupted runs never leave a partial output; reference contigs are declared in the header automatically and records on unannotated contigs pass through unchanged. SNVs, insertions, deletions, and multi-nucleotide variants (MNVs / delins, where REF **and** ALT are both multiple bases) within genes are annotated. As in the original SpliceAI, records whose REF allele is longer than ``2 × dist_var`` bases (``dist_var`` is the ``-D/--distance`` window, default 50) are skipped with a warning. Deletions that remove more than ``dist_var`` bases are scored on a full-width ALT window (the original SpliceAI 1.3.1 zero-filled part of the ALT prediction for these, so its scores differ). MNVs/delins can only be realigned when REF is at most ``dist_var + 1`` bases (51 bp by default); longer ones are reported with the ``.`` placeholder. Raising ``-D`` admits longer alleles but also widens the window searched for the maximal delta, so it can change the scores of every variant. Variants in multiple genes have separate predictions for each gene. Each variant line in the annotated VCF contains a string in the ``INFO`` field with the format:
 
 .. code-block:: text
 
@@ -182,11 +182,15 @@ crop / argmax / mask / formatting steps.
      uses the per-variant path regardless of ``--batch-size``.
    - A good starting point on a GPU is ``--batch-size 32`` to ``256``; larger batches use more
      GPU memory. On CPU, batching still helps but the gains are smaller.
-   - Two optional environment variables tune throughput on NVIDIA GPUs:
-     ``OSAI_CUDNN_BENCH=1`` enables cuDNN autotuning (all windows share one length, so this is
-     effective), and ``OSAI_TF32=1`` (the default) enables the TF32 fast path on Ampere/A100
-     hardware. TF32 adds ~1e-3 of noise — far below the rounded score resolution — so set
-     ``OSAI_TF32=0`` if you need output that is bit-for-bit identical to the per-variant path.
+   - Three optional environment variables tune throughput and reproducibility of the **batched**
+     path on NVIDIA GPUs (scoped to the batched inference call and restored on exit; the
+     per-variant ``--batch-size 1`` path ignores them). Each must be ``0`` or ``1``; any other
+     value raises an error. ``OSAI_CUDNN_BENCH=1`` (default) enables cuDNN autotuning, and
+     ``OSAI_TF32=1`` (default) enables the TF32 fast path on Ampere/A100-class hardware.
+     Autotuning may pick different kernels from run to run, so ``OSAI_TF32=0`` alone is not
+     bit-reproducible: for run-to-run identical output set ``OSAI_DETERMINISTIC=1``, which turns
+     off autotuning and TF32 and enables ``torch.use_deterministic_algorithms(True)``. On CUDA
+     that also requires ``CUBLAS_WORKSPACE_CONFIG=:4096:8`` in the environment.
 
 .. code-block:: bash
 
@@ -244,7 +248,7 @@ Example: Annotating all variant in VCF
       --model /path/to/keras_models/ \
       --model-type keras \
       --flanking-size 10000 \
-      --output-vcf annotated_samples.vcf
+      --output-vcf annotated_samples.vcf \
       --precision 3
 
 This command:
@@ -257,13 +261,85 @@ This command:
 
 |
 
+Scoring custom sequences
+------------------------
+
+Sometimes you want to score changes that don't fit a one-row-per-single-variant VCF — for
+example **several substitutions within a short window** (adjacent or not), comparing a wild-type
+span to an arbitrary mutant span while keeping the surrounding genomic context. There are two
+ways to do this with OpenSpliceAI.
+
+**1. Reference-anchored windows → a single MNV record (recommended).**
+If the sequence you want to score corresponds to a real locus in your reference genome, encode
+the whole edited window as **one multi-nucleotide VCF record**: REF is the reference span, ALT is
+your edited span. ``variant`` extracts the flanking context around it automatically and returns
+delta scores for the combined edit. For example, to score ``ref: ATGATTCCT`` → ``alt: ACGAATCCA``
+at ``chr1:1000000``:
+
+.. code-block:: text
+
+   #CHROM  POS      ID  REF        ALT        QUAL  FILTER  INFO
+   chr1    1000000  .   ATGATTCCT  ACGAATCCA  .     .       .
+
+.. code-block:: bash
+
+   openspliceai variant -R GRCh38.fa -A grch38 -m /path/to/models/ -f 10000 \
+      -I custom.vcf -O custom.annotated.vcf
+
+The REF allele must match the reference at that position, and its length must be
+≤ ``-D/--distance`` + 1 (default 50 → up to 51 bp; longer windows get the ``.`` placeholder).
+The changes inside the window need not be adjacent — any span of substitutions/indels is
+treated as one combined edit and collapsed to a single delta per event.
+
+.. note::
+
+   The MNV realignment (the same scheme as the community ``bw2/SpliceAI`` fork) collapses the
+   whole ALT block onto the first position of the record and sets the remaining REF positions
+   of the block to zero. Bases that are *unchanged* inside a wide window are therefore treated
+   like deleted bases: a strong splice site at an unchanged base inside the window can show up
+   as a loss at its own position plus a gain at the first position. Keep the REF/ALT window as
+   tight as possible around the actual changes, and interpret delta positions that fall inside
+   the window with care. For fully controlled comparisons use option 2 below.
+
+**2. Fully-synthetic sequences (not in any reference).**
+If your sequences are not tied to a reference locus, score them directly against a loaded model,
+the same way the original SpliceAI does for custom sequences. Provide a wild-type and a mutant
+sequence of length ``flanking_size + 1`` (the extra base is the position being scored; pad with
+``N`` if you don't have full context) and take the per-position difference of the donor/acceptor
+channels:
+
+.. code-block:: python
+
+   import numpy as np, torch
+   from openspliceai.variant.utils import one_hot_encode
+   from openspliceai.train_base.openspliceai import SpliceAI  # or load a packaged checkpoint
+
+   flank = 80                                   # must match the model's flanking size
+   ref = "…"                                    # length flank + L (L = bases you want scored)
+   alt = "…"                                    # same length as ref (substitutions), N-padded ends OK
+
+   model = ...                                  # build SpliceAI(...) and load_state_dict(...); model.eval()
+   def scores(seq):
+       x = torch.tensor(one_hot_encode(seq)[None].transpose(0, 2, 1), dtype=torch.float32)
+       with torch.no_grad():
+           y = model(x).permute(0, 2, 1).numpy()[0]   # (L, 3): [null, acceptor, donor]
+       return y
+   y_ref, y_alt = scores(ref), scores(alt)
+   delta_acceptor = y_alt[:, 1] - y_ref[:, 1]   # >0 gain, <0 loss, per position
+   delta_donor    = y_alt[:, 2] - y_ref[:, 2]
+
+A runnable version of both approaches is in ``examples/variant/``: ``custom_sequence_mnv.vcf`` +
+``score_custom_mnv.sh`` for the VCF path, and ``score_custom_sequence.py`` for the synthetic path.
+
+|
+
 Processing Pipeline
 -------------------
 
 #. **VCF Parsing/Filtering**
 
    - For each variant, the subcommand checks if it lies within an annotated gene region. If it isn't, it will be filtered out.  
-   - Variants that are too close to the chromosome ends (< ``flanking-size`` / 2 bases on either side), have deletions of length > 2 * ``distance``, or have reference alleles mismatching the FASTA are automatically skipped.
+   - Variants that are too close to the chromosome ends (< ``flanking-size`` / 2 bases on either side), have a reference allele longer than ``distance`` + 1 bases (beyond which the score window can no longer be realigned), or have reference alleles mismatching the FASTA are automatically skipped.
 
 #. **Reference & Mutant Sequence Extraction**
 
@@ -272,7 +348,7 @@ Processing Pipeline
 
 #. **Model Loading & Prediction**
 
-   - The user may supply **PyTorch** (``.pt``) or **Keras** (``.h5``) model checkpoints.  
+   - The user may supply **PyTorch** (``.pt``/``.pth``) or **Keras** (``.h5``) model checkpoints.
    - If a directory is provided, predictions from each model are averaged.  
    - Wild-type (reference) and mutant sequences are one-hot encoded and fed into the model(s) in evaluation mode.
 

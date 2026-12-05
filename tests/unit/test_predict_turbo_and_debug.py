@@ -175,9 +175,19 @@ def test_generate_bed_pt_backend(tmp_path):
     preds[:, 1, :] = 0.9
     pf = tmp_path / "predict.pt"
     torch.save(preds, pf)
-    # the .pt branch only loads when batch_ypred is passed (non-None)
-    pr.generate_bed(str(pf), ["chr1:1-20(+)"], [2], str(tmp_path) + "/", batch_ypred=preds)
-    assert (tmp_path / "acceptor_predictions.bed").exists()
+    # batch_ypred=None must load predict.pt from disk (regression for inverted condition)
+    out_from_disk = tmp_path / "from_disk"
+    out_from_disk.mkdir()
+    pr.generate_bed(str(pf), ["chr1:1-20(+)"], [2], str(out_from_disk) + "/")
+    assert (out_from_disk / "acceptor_predictions.bed").exists()
+    assert (out_from_disk / "acceptor_predictions.bed").stat().st_size > 0
+    # Passing batch_ypred directly must also succeed without reloading
+    out_in_mem = tmp_path / "in_mem"
+    out_in_mem.mkdir()
+    pr.generate_bed(str(pf), ["chr1:1-20(+)"], [2], str(out_in_mem) + "/", batch_ypred=preds)
+    assert (out_in_mem / "acceptor_predictions.bed").read_text() == (
+        out_from_disk / "acceptor_predictions.bed"
+    ).read_text()
 
 
 # --- process_gff + load_pytorch_models error/exit paths ------------------------------

@@ -36,3 +36,32 @@ def test_calibrate_runs_end_to_end(tmp_path, calibrate_datasets, packaged_80nt_s
     # Artifacts written on the load-temperature path.
     assert (out / "calibrated_model.pt").exists()
     assert (out / "temperature.txt").exists()
+
+
+@pytest.mark.integration
+@pytest.mark.slow
+def test_calibrate_end_to_end_with_non_unit_temperature(tmp_path, calibrate_datasets, packaged_80nt_state):
+    """Regression for the v0.0.8 pre-release crash: with T != 1 the scaled probabilities occupy a
+    different set of calibration bins, and ``plot_calibration_curves`` must pair the scaled curve
+    with the scaled bin counts. The run must finish and write every plot + test-set result."""
+    from openspliceai.calibrate import calibrate as cal
+
+    temp_file = tmp_path / "temperature.pt"
+    torch.save(torch.tensor([3.0, 0.2, 0.2]), temp_file)
+
+    out = tmp_path / "calout"
+    args = types.SimpleNamespace(
+        output_dir=str(out),
+        flanking_size=80,
+        train_dataset=calibrate_datasets["train"],
+        test_dataset=calibrate_datasets["test"],
+        pretrained_model=packaged_80nt_state,
+        temperature_file=str(temp_file),
+        random_seed=42,
+    )
+    cal.calibrate(args)
+
+    assert (out / "temperature.txt").exists()
+    curves = sorted(p.name for p in out.rglob("calibration_curve.png"))
+    assert len(curves) >= 2, curves          # validation AND test set both finished plotting
+    assert list(out.rglob("calibration_data_*_calibrated_*.npz"))

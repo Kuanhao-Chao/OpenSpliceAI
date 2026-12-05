@@ -60,12 +60,18 @@ Guards: skip if `seq[wid//2 : wid//2+len(REF)] != REF` (ref mismatch), `len(seq)
 `len(REF) > 2·dist` (REF too long).
 
 ### 1.3 Per allele × gene
-- Skip alleles containing `. - * < >`; for an MNV (`len(REF)>1 and len(ALT)>1`) emit the sentinel
-  `ALT|SYMBOL|.|.|.|.|.|.|.|.`.
+- Skip alleles containing `. - * < >`. For an MNV/delins (`len(REF)>1 and len(ALT)>1`): since v0.0.8 it
+  is scored when `len(REF) ≤ dist + 1` and otherwise gets the sentinel `ALT|SYMBOL|.|.|.|.|.|.|.|.`
+  (up to v0.0.7, and in the original SpliceAI, every MNV got the sentinel).
 - **Gene-boundary N-padding:** `pad_size` is derived from the variant's distance to the gene's TX start/end so
   positions outside the annotated gene are masked to `N` (the model gets no signal from outside the gene).
 - Build `x_ref` (the padded reference window) and `x_alt = x_ref[:wid//2] + ALT + x_ref[wid//2+ref_len:]`
   (substitute the allele at the centre). One-hot encode → `(1, wid, 4)`.
+- **Long deletions (v0.0.8):** when a deletion removes more than `dist` bases, the classic `x_alt` is so
+  short that the model output stops before the variant (the original SpliceAI then zero-fills ALT scores of
+  bases that still exist). v0.0.8 appends `del_len` extra reference bases (N past the transcript or
+  chromosome end) before applying the deletion, so `x_alt` keeps width `wid`. Every other variant class
+  uses the classic construction unchanged.
 
 ### 1.4 Inference + strand (`variant/utils.py:483–533`)
 - **PyTorch:** transpose to `(1, 4, wid)`; for a minus-strand gene `torch.flip(dims=[1,2])` (reverse the
@@ -76,7 +82,11 @@ Guards: skip if `seq[wid//2 : wid//2+len(REF)] != REF` (ref mismatch), `len(seq)
 ### 1.5 Crop, indels, delta scores
 - Crop the output to the `cov` window centred on the variant.
 - **Indels:** deletion → insert `del_len` zero rows at the centre; insertion → collapse the inserted span to
-  its per-channel max. (Identical to original SpliceAI.)
+  its per-channel max. (Identical to original SpliceAI.) A long deletion scored on the extended window keeps
+  the real predictions up to and including the anchor base and zeros for the deleted span.
+- **MNVs/delins (v0.0.8):** collapse the ALT block to its per-channel max at the first position and zero the
+  remaining `ref_len − 1` REF positions (the `bw2/SpliceAI` scheme); unchanged bases inside a wide block are
+  therefore treated like deleted bases.
 - Stack `y = [y_ref, y_alt]`, shape `(2, cov, 3)`. With acceptor=channel 1, donor=channel 2:
 ```
 DS_AG = max_p (y_alt[p,1] − y_ref[p,1])     # acceptor gain   (idx_pa = argmax)

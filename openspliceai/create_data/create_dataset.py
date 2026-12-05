@@ -5,6 +5,7 @@ Date: 2025-03-20
 Description: Create dataset.h5 for training and testing splice site prediction models.
 """
 
+import os
 import h5py
 import numpy as np
 from tqdm import tqdm
@@ -36,12 +37,22 @@ def create_dataset(args):
         dataset_ls.append('validation')
     for dataset_type in dataset_ls:
         print(("\tProcessing %s ..." % dataset_type))
-        if args.biotype =="non-coding":
-            input_file = f"{args.output_dir}/datafile_{dataset_type}_ncRNA.h5"
-            output_file = f"{args.output_dir}/dataset_{dataset_type}_ncRNA.h5"
-        elif args.biotype =="protein-coding":
+        if args.biotype == "non-coding":
+            # Stage 1 writes datafile_{split}.h5 for every biotype. Only fall back to the
+            # legacy datafile_{split}_ncRNA.h5 name when the current one is absent, so a
+            # stale legacy file can never shadow freshly created data.
             input_file = f"{args.output_dir}/datafile_{dataset_type}.h5"
             output_file = f"{args.output_dir}/dataset_{dataset_type}.h5"
+            legacy_in = f"{args.output_dir}/datafile_{dataset_type}_ncRNA.h5"
+            if not os.path.exists(input_file) and os.path.exists(legacy_in):
+                print(f"\t[WARN] {input_file} not found; using legacy {legacy_in}")
+                input_file = legacy_in
+                output_file = f"{args.output_dir}/dataset_{dataset_type}_ncRNA.h5"
+        elif args.biotype in ("protein-coding", "all"):
+            input_file = f"{args.output_dir}/datafile_{dataset_type}.h5"
+            output_file = f"{args.output_dir}/dataset_{dataset_type}.h5"
+        else:
+            raise ValueError(f"Unsupported biotype: {args.biotype}")
 
         print(f"\tReading {input_file} ... ")
         with h5py.File(input_file, 'r') as h5f:

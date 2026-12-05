@@ -1,7 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
 
-/** Observe actual Canvas2D draw calls, independently of the application's geometry helpers. */
-export async function captureDrawing(page: Page) {
+/** Install the Canvas2D draw-call recorder for every subsequent navigation of ``page``.
+ *  Call it before the first ``goto`` of a fresh page: reloading a page that is still
+ *  initializing cancels its in-flight fetches, which WebKit reports as page errors. */
+export async function installDrawingCapture(page: Page) {
   await page.addInitScript(() => {
     const original = CanvasRenderingContext2D.prototype.fillRect;
     CanvasRenderingContext2D.prototype.fillRect = function(x, y, width, height) {
@@ -12,6 +14,12 @@ export async function captureDrawing(page: Page) {
       original.call(this, x, y, width, height);
     };
   });
+}
+
+/** Observe actual Canvas2D draw calls, independently of the application's geometry helpers.
+ *  For a page that is already loaded and ready: installs the recorder and reloads. */
+export async function captureDrawing(page: Page) {
+  await installDrawingCapture(page);
   await page.reload();
   await expect(page.locator('#igv-browser')).toHaveAttribute('data-ready', 'true');
 }

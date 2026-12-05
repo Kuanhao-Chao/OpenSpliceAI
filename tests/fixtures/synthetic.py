@@ -163,17 +163,25 @@ def write_mini_genome_and_gff(dirpath, seed=0):
 
 # --- variant inputs (reference + annotation + VCF) -----------------------------------
 
+VARIANT_CONTIG_LEN = 14000
+
+
 def write_variant_inputs(dirpath, seed=0):
-    """Write ``ref.fa`` (~12kb so even the 10000nt keras window fits), a custom annotation TSV,
-    and ``variants.vcf`` containing an SNV, an insertion, a deletion and a multi-allelic record,
-    all near position 6000 (inside the gene and far from the chromosome ends). The VCF REF
-    alleles are read back from the generated reference so they match. Returns
-    (ref_path, ann_path, vcf_path).
+    """Write ``ref.fa`` (14 kb, so the 10000nt keras window fits around every record even at
+    ``dist=500``), a custom annotation TSV, and ``variants.vcf`` containing an SNV, an insertion,
+    a deletion, a multi-allelic record, three multi-nucleotide variants (equal-length 2->2 plus
+    3->2 and 2->3 delins, all with ref>1 AND alt>1), and two long-REF records (a 60->1 deletion and
+    a 60->60 MNV, REF lengths in dist_var+1 < ref_len <= 2*dist_var at the default dist_var=50),
+    spaced 100bp apart from position 6000 (inside the gene, far from the chromosome ends). The VCF
+    REF alleles are read back from the generated reference so they match.
+    Returns (ref_path, ann_path, vcf_path).
     """
     import numpy as np
 
     rng = np.random.default_rng(seed)
-    ref = list(_rand_seq(12000, rng))  # mutable so we can read exact bases
+    # First 12 kb drawn exactly as before (so every existing base -- and expected value -- is
+    # unchanged), then 2 kb more of right flank for the dist=500 keras window.
+    ref = list(_rand_seq(12000, rng)) + list(_rand_seq(VARIANT_CONTIG_LEN - 12000, rng))
     seq = "".join(ref)
 
     ref_path = os.path.join(str(dirpath), "ref.fa")
@@ -190,16 +198,40 @@ def write_variant_inputs(dirpath, seed=0):
     def base(pos1):  # 1-based -> base char
         return seq[pos1 - 1]
 
+    def span(pos1, n):  # n bases starting at 1-based pos1
+        return seq[pos1 - 1: pos1 - 1 + n]
+
+    _nxt = {"A": "C", "C": "G", "G": "T", "T": "A"}
+    def mut(s):  # every base changed to a guaranteed-different one
+        return "".join(_nxt[b] for b in s)
+
     p_snv, p_del, p_ins, p_multi = 6000, 6100, 6200, 6300
+    # multi-nucleotide variants (ref>1 AND alt>1): equal-length and both delins directions
+    p_mnv, p_delins_del, p_delins_ins = 6400, 6500, 6600
+    # long-REF records: dist_var+1 < ref_len <= 2*dist_var (60, for the default dist_var=50).
+    # The 60->1 deletion removes more than dist_var bases, so it is scored on an extended
+    # (full-width) ALT window; the 60->60 MNV is too long to realign, so it gets the '.'
+    # placeholder. Kept far apart / inside the gene like the others.
+    p_gap_del, p_gap_mnv = 6700, 6900
     alt_snv = "A" if base(p_snv) != "A" else "C"
     _others = [b for b in "ACGT" if b != base(p_multi)]
     alt_multi = f"{_others[0]},{_others[1]}"
+    mnv_ref = span(p_mnv, 2)                       # 2 -> 2 (equal length)
+    dd_ref = span(p_delins_del, 3)                 # 3 -> 2 (net deletion)
+    di_ref = span(p_delins_ins, 2)                 # 2 -> 3 (net insertion)
+    gap_del_ref = span(p_gap_del, 60)              # 60 -> 1 (deletion longer than dist_var)
+    gap_mnv_ref = span(p_gap_mnv, 60)              # 60 -> 60 (MNV too long to realign)
     vcf_path = os.path.join(str(dirpath), "variants.vcf")
     with open(vcf_path, "w") as fh:
-        fh.write("##fileformat=VCFv4.2\n##contig=<ID=chr_test,length=12000>\n")
+        fh.write(f"##fileformat=VCFv4.2\n##contig=<ID=chr_test,length={VARIANT_CONTIG_LEN}>\n")
         fh.write("#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n")
         fh.write(f"chr_test\t{p_snv}\t.\t{base(p_snv)}\t{alt_snv}\t.\t.\t.\n")                  # SNV
         fh.write(f"chr_test\t{p_del}\t.\t{base(p_del)}{base(p_del + 1)}\t{base(p_del)}\t.\t.\t.\n")  # deletion
         fh.write(f"chr_test\t{p_ins}\t.\t{base(p_ins)}\t{base(p_ins)}T\t.\t.\t.\n")              # insertion
         fh.write(f"chr_test\t{p_multi}\t.\t{base(p_multi)}\t{alt_multi}\t.\t.\t.\n")             # multi-allelic
+        fh.write(f"chr_test\t{p_mnv}\t.\t{mnv_ref}\t{mut(mnv_ref)}\t.\t.\t.\n")                  # MNV 2->2
+        fh.write(f"chr_test\t{p_delins_del}\t.\t{dd_ref}\t{mut(dd_ref[:2])}\t.\t.\t.\n")         # delins 3->2
+        fh.write(f"chr_test\t{p_delins_ins}\t.\t{di_ref}\t{mut(di_ref)}T\t.\t.\t.\n")            # delins 2->3
+        fh.write(f"chr_test\t{p_gap_del}\t.\t{gap_del_ref}\t{gap_del_ref[0]}\t.\t.\t.\n")         # long deletion 60->1
+        fh.write(f"chr_test\t{p_gap_mnv}\t.\t{gap_mnv_ref}\t{mut(gap_mnv_ref)}\t.\t.\t.\n")       # long MNV 60->60
     return ref_path, ann_path, vcf_path

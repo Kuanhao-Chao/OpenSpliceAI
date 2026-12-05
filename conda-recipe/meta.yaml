@@ -1,13 +1,12 @@
 {% set name = "openspliceai" %}
-{% set version = "0.0.7" %}
+{% set version = "0.0.8" %}
 
 # This mirrors the official Bioconda recipe
 # (https://github.com/bioconda/bioconda-recipes/tree/master/recipes/openspliceai).
 # Install the released package with:
 #   conda install -c conda-forge -c bioconda openspliceai
 #
-# RELEASE TODO: after uploading the {{ version }} sdist to PyPI, replace the
-# placeholder sha256 below with the real checksum, e.g.:
+# sha256 is that of the released PyPI sdist; check with
 #   curl -sL https://pypi.io/packages/source/o/openspliceai/openspliceai-{{ version }}.tar.gz | sha256sum
 
 package:
@@ -16,7 +15,7 @@ package:
 
 source:
   url: https://pypi.io/packages/source/{{ name[0] }}/{{ name }}/{{ name }}-{{ version }}.tar.gz
-  sha256: d1a37dbdd91595b631e571ef6f611f763e5b598ceae506669174fc54a8e6b436
+  sha256: 15a9c6c627a7946590bd36e08f3df1655d6d03f794abd89d0719a2680eb674cb
 
 build:
   noarch: python
@@ -51,6 +50,10 @@ test:
   imports:
     - openspliceai
     - openspliceai.openspliceai
+    # The CLI imports subcommands lazily, so import two of them explicitly to make sure
+    # torch / numpy / pandas / pysam / pyfaidx actually load in the built environment.
+    - openspliceai.predict.predict
+    - openspliceai.variant.variant
   commands:
     - openspliceai --help
 
@@ -60,6 +63,12 @@ about:
   license_family: GPL3
   license_file: LICENSE
   summary: Deep learning framework that decodes splicing across species
+  description: |
+    OpenSpliceAI is an open-source, PyTorch-based reimplementation and extension
+    of SpliceAI for splice-site prediction. It is distributed as a single
+    `openspliceai` command with subcommands for create-data, train, transfer,
+    calibrate, predict, and variant scoring, and ships pretrained models for
+    several species.
   doc_url: https://khchao.com/OpenSpliceAI/
   dev_url: https://github.com/Kuanhao-Chao/OpenSpliceAI
 

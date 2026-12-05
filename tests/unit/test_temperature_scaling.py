@@ -4,10 +4,18 @@ All expected values were grounded by running the real functions on the synthetic
 These are CPU-only and use a tiny identity-style stand-in model where a full SpliceAI is unnecessary.
 """
 import numpy as np
+import pytest
 import torch
 
-from openspliceai.calibrate.temperature_scaling import ModelWithTemperature, _ECELoss
-from openspliceai.calibrate.calibrate_utils import compute_calibration_curve
+from openspliceai.calibrate.temperature_scaling import (
+    ModelWithTemperature,
+    _ECELoss,
+    get_validation_loader,
+)
+from openspliceai.calibrate.calibrate_utils import (
+    compute_calibration_curve,
+    compute_confidence_intervals,
+)
 
 
 class _Identity(torch.nn.Module):
@@ -43,6 +51,18 @@ def test_temperature_scale_clamps_temperature_range():
     # 1/0.05 = 20, 1/5.0 = 0.2, 1/1.0 = 1.0
     expected = torch.tensor([[1.0 / 0.05, 1.0 / 5.0, 1.0]])
     assert torch.allclose(out, expected)
+
+
+def test_temperature_scale_3d_sequence_logits_broadcasts_on_class_axis():
+    """3-D (batch, classes, sequence) logits scale along the class axis without shape errors."""
+    m = ModelWithTemperature(_Identity(), num_classes=3)
+    m.temperature.data = torch.tensor([1.0, 2.0, 4.0])
+    logits = torch.ones(2, 3, 10) * 4.0
+    out = m(logits)
+    assert out.shape == (2, 3, 10)
+    assert torch.allclose(out[:, 0, :], torch.full((2, 10), 4.0))
+    assert torch.allclose(out[:, 1, :], torch.full((2, 10), 2.0))
+    assert torch.allclose(out[:, 2, :], torch.full((2, 10), 1.0))
 
 
 def test_compute_ece_nll_returns_two_finite_nonneg_floats():
@@ -98,13 +118,48 @@ def test_compute_calibration_curve_uniform_shapes_and_bin_counts():
     prob_true, prob_pred, bin_counts = compute_calibration_curve(
         labels, probs, n_bins=5, strategy="uniform"
     )
-    # sklearn drops empty bins, so prob_true/prob_pred have <= n_bins entries and match each other.
-    assert prob_true.shape == prob_pred.shape
+    # sklearn drops empty bins, so prob_true/prob_pred/bin_counts align 1:1 on occupied bins.
+    assert prob_true.shape == prob_pred.shape == bin_counts.shape
     assert prob_true.shape[0] <= 5
-    # bin_counts always has exactly n_bins entries.
-    assert bin_counts.shape == (5,)
-    assert bin_counts.sum() <= len(probs)
-    assert (bin_counts >= 0).all()
+    assert bin_counts.sum() == len(probs)
+    assert (bin_counts > 0).all()
+
+
+def test_compute_calibration_curve_includes_prob_one_and_aligns_empty_bins():
+    """probs==1.0 must be counted in the top bin, and empty middle bins omitted to match sklearn."""
+    probs = np.array([0.0, 0.05, 0.1, 0.95, 1.0, 1.0])
+    labels = np.array([0, 0, 0, 1, 1, 1])
+    prob_true, prob_pred, bin_counts = compute_calibration_curve(
+        labels, probs, n_bins=5, strategy="uniform"
+    )
+    assert prob_true.shape == prob_pred.shape == bin_counts.shape == (2,)
+    assert list(bin_counts) == [3, 3]
+    assert bin_counts.sum() == len(probs)
+    ci_lo, ci_hi = compute_confidence_intervals(prob_true, bin_counts)
+    assert ci_lo.shape == ci_hi.shape == (2,)
+
+
+def test_compute_confidence_intervals_rejects_shape_mismatch():
+    with pytest.raises(ValueError, match="matching shapes"):
+        compute_confidence_intervals(np.array([0.5, 0.5]), np.array([10]))
+
+
+def test_load_temperature_rejects_bad_shape_and_nan(tmp_path):
+    m = ModelWithTemperature(_Identity(), num_classes=3)
+    bad_shape = tmp_path / "bad_shape.pt"
+    torch.save(torch.ones(2), bad_shape)
+    with pytest.raises(ValueError, match="one value per model class"):
+        m.load_temperature(str(bad_shape), [], {"CL": 80, "N_GPUS": 2})
+
+    bad_nan = tmp_path / "bad_nan.pt"
+    torch.save(torch.tensor([1.0, float("nan"), 1.0]), bad_nan)
+    with pytest.raises(ValueError, match="finite"):
+        m.load_temperature(str(bad_nan), [], {"CL": 80, "N_GPUS": 2})
+
+
+def test_get_validation_loader_rejects_empty_idxs():
+    with pytest.raises(ValueError, match="No calibration shards"):
+        get_validation_loader({}, [], batch_size=2)
 
 
 def test_compute_calibration_curve_quantile_strategy():

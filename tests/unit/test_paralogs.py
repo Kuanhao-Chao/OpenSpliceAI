@@ -91,3 +91,26 @@ def test_write_h5_file_no_trailing_slash_path(tmp_path):
     data = [["g0"], ["chr1"], ["+"], ["1"], ["4"], ["ACGT"], ["0000"]]
     paralogs.write_h5_file(out, "test", data)
     assert os.path.exists(os.path.join(out, "datafile_test.h5"))
+
+
+def test_remove_paralogous_sequences_empty_test_and_cleans_tempfile(tmp_path, monkeypatch):
+    """Empty test set must not raise ZeroDivisionError, and temp FASTA must be removed."""
+    created_temps = []
+    real_ntf = paralogs.tempfile.NamedTemporaryFile
+
+    def tracking_ntf(*args, **kwargs):
+        fh = real_ntf(*args, **kwargs)
+        created_temps.append(fh.name)
+        return fh
+
+    monkeypatch.setattr(paralogs.tempfile, "NamedTemporaryFile", tracking_ntf)
+    rng = np.random.default_rng(1)
+    seq = "".join(rng.choice(list("ACGT"), size=200))
+    train_data = _columns(_make_record("t0", seq))
+    empty_test = [[] for _ in range(7)]
+
+    _, filtered_test = paralogs.remove_paralogous_sequences(
+        train_data, empty_test, 0.8, 0.5, str(tmp_path), "test"
+    )
+    assert filtered_test == [[] for _ in range(7)]
+    assert created_temps and all(not os.path.exists(p) for p in created_temps)

@@ -56,10 +56,14 @@ def get_sequences_and_labels(db, output_dir, seq_dict, chrom_dict, train_or_test
         gene_seq = str(gene_seq.upper())
         print(f"\tProcessing gene {gene_id} on chromosome {gene.seqid}..., len(gene_seq): {len(gene_seq)}")
         labels = [0] * len(gene_seq)  # Initialize all labels to 0
-        if biotype =="protein-coding":
+        if biotype == "protein-coding" or (
+            biotype == "all" and gene.attributes["gene_biotype"][0] == "protein_coding"
+        ):
             transcripts = list(db.children(gene, featuretype='mRNA', order_by='start'))
-        elif biotype =="non-coding":
+        elif biotype in ("non-coding", "all"):
             transcripts = list(db.children(gene, level=1, order_by='start'))
+        else:
+            continue
         if len(transcripts) == 0:
             continue
         elif len(transcripts) > 1:

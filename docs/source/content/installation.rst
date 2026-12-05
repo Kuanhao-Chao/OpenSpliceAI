@@ -69,7 +69,14 @@ This command installs third‐party libraries including:
 .. admonition:: Version Warning
    :class: important
 
-   If your numpy version is >= 1.25.0, it requires Python >= 3.9. For further guidance, please refer to the scientific python ecosystem coordination guideline `SPEC 0 <https://scientific-python.org/specs/spec-0000/>`_.
+   OpenSpliceAI works with both numpy 1.x and numpy 2.x. Keep the compiled scientific stack
+   consistent: when an environment moves to numpy 2, packages built against numpy 1.x
+   (older ``h5py``, ``scikit-learn``, ``matplotlib``, ``biopython``, ``torch < 2.3`` or
+   ``tensorflow < 2.16``) must be upgraded too, or they fail at import with a
+   "compiled using NumPy 1.x" error. A fresh environment (``pip install openspliceai`` into a
+   new venv, or the Bioconda package) is always consistent. numpy 2.0 supports Python >= 3.9
+   and numpy 2.1+ requires Python >= 3.10; for further guidance see the scientific python
+   ecosystem coordination guideline `SPEC 0 <https://scientific-python.org/specs/spec-0000/>`_.
 
 |
 
@@ -115,12 +122,40 @@ Alternatively, install OpenSpliceAI from source by cloning the GitHub repository
 
 |
 
+Install the development (devel) version
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+The ``devel`` branch tracks upcoming pre-release integration work and may include
+features not yet in a tagged release. It can be less stable than PyPI/Bioconda.
+
+Install it directly with pip:
+
+.. code-block:: bash
+
+   pip install "git+https://github.com/Kuanhao-Chao/OpenSpliceAI.git@devel"
+
+Or, for development, clone the ``devel`` branch and install it **editable** with the dev tooling
+(pytest, pytest-cov, ruff, pre-commit):
+
+.. code-block:: bash
+
+   git clone --branch devel https://github.com/Kuanhao-Chao/OpenSpliceAI.git
+   cd OpenSpliceAI
+   pip install -e '.[dev]'
+
+Verify the build — the startup banner prints the installed version:
+
+.. code-block:: bash
+
+   openspliceai --help     # banner prints the installed version
+
+|
+
 Detailed Installation for PyTorch and mappy
 --------------------------------------------
 
 **PyTorch:**
 
-- **Recommended Version:** 2.2.1 or later.
+- **Recommended Version:** 2.3.0 or later.
 - **Usage:** Essential for model training and inference in OpenSpliceAI.
 - **Installation Tips:**
   
@@ -183,7 +218,7 @@ Terminal Output Example
       ╚██████╔╝██║     ███████╗██║ ╚████║███████║██║     ███████╗██║╚██████╗███████╗██║  ██║██║
       ╚═════╝ ╚═╝     ╚══════╝╚═╝  ╚═══╝╚══════╝╚═╝     ╚══════╝╚═╝ ╚═════╝╚══════╝╚═╝  ╚═╝╚═╝
 
-      0.0.7
+      0.0.8
 
       usage: openspliceai [-h] {create-data,train,calibrate,transfer,predict,variant} ...
 

@@ -5,7 +5,7 @@ this_directory = Path(__file__).resolve().parent
 long_description = (this_directory / "./README.md").read_text()
 setuptools.setup(
 	name="openspliceai",
-	version="0.0.7",
+	version="0.0.8",
 	author="Kuan-Hao Chao",
 	author_email="kh.chao@cs.jhu.edu",
 	description="Deep learning framework that decodes splicing across species",
@@ -32,6 +32,8 @@ setuptools.setup(
 	# install_requires=
     install_requires=[
         'h5py>=3.9.0',
+        # OpenSpliceAI runs on both numpy 1.x and numpy 2.x (tested at these floors
+        # and on the latest numpy 2 / pandas 3 / torch releases).
         'numpy>=1.24.4',
         'gffutils>=0.12',
         'pysam>=0.22.0',
