@@ -131,20 +131,59 @@ def _validate_output(path, expected_records):
         )
 
 
+_STREAM_PREFIXES = ("/dev/", "/proc/")
+
+
 def _output_path(output_vcf):
-    """Return an absolute regular-file destination, or ``None`` for stdout/streams/special files."""
-    if isinstance(output_vcf, (str, bytes, os.PathLike)):
-        path = os.fsdecode(os.fspath(output_vcf))
-        if path != "-":
-            resolved = os.path.abspath(path)
-            try:
-                st = os.stat(resolved)
-            except FileNotFoundError:
-                return resolved
-            if not stat.S_ISREG(st.st_mode):
-                return None
-            return resolved
-    return None
+    """Return the regular file to publish atomically, or ``None`` to write directly.
+
+    ``None`` (direct, non-atomic write) for ``-``/file objects, anything under ``/dev`` or
+    ``/proc`` (``/dev/stdout``, ``/dev/null``, ``/proc/self/fd/N``) and other non-regular
+    files such as FIFOs. A symlink to a regular file resolves to its target, so the target
+    is replaced atomically and the link itself is preserved (OpenSpliceAI <= 0.0.7 also
+    wrote through the link).
+    """
+    if not isinstance(output_vcf, (str, bytes, os.PathLike)):
+        return None
+    path = os.fsdecode(os.fspath(output_vcf))
+    if path == "-":
+        return None
+    absolute = os.path.abspath(path)
+    if absolute.startswith(_STREAM_PREFIXES):
+        return None
+    resolved = os.path.realpath(absolute) if os.path.islink(absolute) else absolute
+    if resolved.startswith(_STREAM_PREFIXES):
+        return None
+    try:
+        st = os.stat(resolved)
+    except FileNotFoundError:
+        return resolved
+    if not stat.S_ISREG(st.st_mode):
+        return None
+    return resolved
+
+
+def _fsync_file(path):
+    """Flush a finished file to stable storage before it is atomically published."""
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _fsync_directory(directory):
+    """Persist a rename; best effort (some filesystems refuse fsync on directories)."""
+    try:
+        fd = os.open(directory, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
 
 
 def _temporary_output_path(destination):
@@ -181,6 +220,18 @@ def _temporary_output_path(destination):
     raise FileExistsError("could not reserve a unique temporary output VCF")
 
 
+class TerminationRequested(BaseException):
+    """Raised from a termination-signal handler so ``finally`` blocks remove the partial output.
+
+    Derives from ``BaseException`` (like ``KeyboardInterrupt``) so that library code catching
+    ``Exception``/``OSError`` cannot swallow it.
+    """
+
+    def __init__(self, signum):
+        super().__init__(f"variant scoring interrupted by signal {signum}")
+        self.signum = signum
+
+
 def _install_termination_handlers(enabled):
     """Turn scheduler termination signals into exceptions so ``finally`` can clean up."""
     previous = {}
@@ -188,9 +239,9 @@ def _install_termination_handlers(enabled):
         return previous
 
     def _terminate(signum, _frame):
-        raise InterruptedError(f"variant scoring interrupted by signal {signum}")
+        raise TerminationRequested(signum)
 
-    for sig_name in ("SIGTERM", "SIGXCPU"):
+    for sig_name in ("SIGTERM", "SIGXCPU", "SIGHUP"):
         sig = getattr(signal, sig_name, None)
         if sig is None:
             continue
@@ -289,7 +340,9 @@ def variant(args):
         previous_handlers = _install_termination_handlers(temp_output is not None)
 
         print('\t[INFO] Generating output VCF file')
-        mode = 'wz' if destination and destination.endswith(('.gz', '.bgz')) else 'w'
+        # BGZF-compress regular-file outputs whose requested name ends in .gz/.bgz.
+        compress = destination is not None and os.fsdecode(os.fspath(output_vcf)).endswith(('.gz', '.bgz'))
+        mode = 'wz' if compress else 'w'
         try:
             output = pysam.VariantFile(output_target, mode=mode, header=header)
         except (IOError, ValueError) as e:
@@ -351,10 +404,15 @@ def variant(args):
 
         if temp_output is not None:
             _validate_output(temp_output, expected_records)
+            _fsync_file(temp_output)
             os.replace(temp_output, destination)
             temp_output = None
+            _fsync_directory(os.path.dirname(destination))
 
         logging.info('Annotation completed and written to output VCF file')
+    except TerminationRequested as exc:
+        logging.error('%s; partial output removed', exc)
+        raise SystemExit(128 + exc.signum) from None
     finally:
         if output is not None:
             try:

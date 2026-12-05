@@ -113,26 +113,28 @@ def load_pytorch_models(model_path, CL):
             logging.error(f"No PyTorch model files found in directory: {model_path}")
             raise SystemExit(1)
             
+        # Every *.pt/*.pth file in the directory is an ensemble member: if any one fails to
+        # load, abort rather than silently scoring with a smaller ensemble.
         models = []
         for model_file in model_files:
             try:
                 model = torch.load(model_file, map_location=device, weights_only=True)
-                models.append(model)
+                models.append((model_file, model))
             except Exception as e:
                 logging.error(f"Error loading PyTorch model from file {model_file}: {e}. Aborting ensemble load.")
                 raise SystemExit(1) from e
-                
+
         if not models:
             logging.error(f"No valid PyTorch models found in directory: {model_path}")
             raise SystemExit(1)
-    
+
     elif os.path.isfile(model_path):
         try:
-            models = [torch.load(model_path, map_location=device, weights_only=True)]
+            models = [(model_path, torch.load(model_path, map_location=device, weights_only=True))]
         except Exception as e:
             logging.error(f"Error loading PyTorch model from file {model_path}: {e}.")
             raise SystemExit(1) from e
-        
+
     else:
         logging.error(f"Invalid path: {model_path}")
         raise SystemExit(1)
@@ -147,18 +149,22 @@ def load_pytorch_models(model_path, CL):
         f"the `{CL}nt` directory."
     )
 
-    for state_dict in models:
+    for model_file, state_dict in models:
         model, params = load_model(device, CL)  # loads new SpliceAI model with correct hyperparams
         try:
             model.load_state_dict(state_dict)   # loads state dict
         except RuntimeError as e:
             err_msg = str(e)
             if "size mismatch" in err_msg or "shape" in err_msg:
-                logging.warning("Cannot load model due to incompatible tensor shapes.")
-                logging.warning("This typically indicates a flanking-size mismatch between the model and CLI arguments.")
-                logging.warning(mismatch_hint)
+                logging.error(f"Cannot load {model_file}: incompatible tensor shapes. Aborting ensemble load.")
+                logging.error("This typically indicates a flanking-size mismatch between the model and CLI arguments.")
+                logging.error(mismatch_hint)
                 raise SystemExit(1) from e
-            logging.error(f"Error processing model for device: {err_msg}. Aborting ensemble load.")
+            logging.error(f"Error processing model {model_file}: {err_msg}. Aborting ensemble load.")
+            raise SystemExit(1) from e
+        except (TypeError, KeyError, AttributeError) as e:
+            # e.g. a temperature.pt tensor or other non-state-dict file in a model directory
+            logging.error(f"{model_file} is not an OpenSpliceAI model state_dict ({e}). Aborting ensemble load.")
             raise SystemExit(1) from e
 
         model = model.to(device)                # puts model on device

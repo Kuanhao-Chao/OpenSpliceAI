@@ -219,11 +219,96 @@ def test_termination_signal_preserves_existing_final_and_cleans_temp(tmp_path, m
 
     monkeypatch.setattr(variant_mod, "get_delta_scores", terminate_during_scoring)
 
-    with pytest.raises(InterruptedError, match="interrupted by signal"):
+    with pytest.raises(SystemExit) as excinfo:
         variant_mod.variant(_args(source, output))
 
+    assert excinfo.value.code == 128 + signal.SIGTERM
     assert output.read_bytes() == original
     assert _temporary_files(output) == []
+
+
+@pytest.mark.skipif(not hasattr(signal, "SIGHUP"), reason="SIGHUP is unavailable")
+def test_hangup_signal_cleans_temp_even_if_scorer_catches_exceptions(tmp_path, monkeypatch):
+    """The termination exception is a BaseException: a scorer that swallows ``Exception``/
+    ``OSError`` must not be able to hide it (InterruptedError, an OSError, could be)."""
+    from openspliceai.variant import variant as variant_mod
+
+    source = tmp_path / "input.vcf"
+    output = tmp_path / "result.vcf"
+    _write_vcf(source)
+    monkeypatch.setattr(variant_mod, "Annotator", lambda *_args: _FakeAnnotator())
+
+    def hangup_inside_broad_except(*_args):
+        try:
+            os.kill(os.getpid(), signal.SIGHUP)
+        except Exception:   # noqa: BLE001 -- deliberately too broad
+            return []
+        return []
+
+    monkeypatch.setattr(variant_mod, "get_delta_scores", hangup_inside_broad_except)
+
+    with pytest.raises(SystemExit) as excinfo:
+        variant_mod.variant(_args(source, output))
+
+    assert excinfo.value.code == 128 + signal.SIGHUP
+    assert not output.exists()
+    assert _temporary_files(output) == []
+    assert signal.getsignal(signal.SIGHUP) is not None   # handler restored
+
+
+def test_symlinked_output_is_written_through_and_link_preserved(tmp_path, monkeypatch):
+    from openspliceai.variant import variant as variant_mod
+
+    source = tmp_path / "input.vcf"
+    _write_vcf(source)
+    target_dir = tmp_path / "store"
+    target_dir.mkdir()
+    target = target_dir / "real.vcf"
+    target.write_text("old contents\n")
+    link = tmp_path / "result.vcf"
+    link.symlink_to(target)
+    monkeypatch.setattr(variant_mod, "Annotator", lambda *_args: _FakeAnnotator())
+    monkeypatch.setattr(variant_mod, "get_delta_scores", lambda *_args: [])
+
+    assert variant_mod._output_path(str(link)) == str(target)
+    variant_mod.variant(_args(source, link))
+
+    assert link.is_symlink() and os.path.realpath(link) == str(target)
+    with pysam.VariantFile(str(target)) as result:
+        assert len(list(result)) == 2
+    assert _temporary_files(target) == [] and _temporary_files(link) == []
+
+
+@pytest.mark.parametrize("path", ["/dev/stdout", "/dev/stderr", "/proc/self/fd/1", "/dev/fd/1"])
+def test_dev_and_proc_destinations_are_written_directly(path):
+    """Never create temporary files in /dev or /proc, even when e.g. /dev/stdout is
+    redirected to a regular file (os.stat would then report a regular file)."""
+    from openspliceai.variant import variant as variant_mod
+
+    assert variant_mod._output_path(path) is None
+
+
+def test_output_is_fsynced_before_atomic_publish(tmp_path, monkeypatch):
+    from openspliceai.variant import variant as variant_mod
+
+    source = tmp_path / "input.vcf"
+    output = tmp_path / "result.vcf"
+    _write_vcf(source)
+    monkeypatch.setattr(variant_mod, "Annotator", lambda *_args: _FakeAnnotator())
+    monkeypatch.setattr(variant_mod, "get_delta_scores", lambda *_args: [])
+
+    events = []
+    real_replace = os.replace
+    monkeypatch.setattr(variant_mod, "_fsync_file", lambda p: events.append(("fsync", p)))
+    monkeypatch.setattr(variant_mod, "_fsync_directory", lambda d: events.append(("fsync_dir", d)))
+    monkeypatch.setattr(variant_mod.os, "replace", lambda a, b: (events.append(("replace", a)), real_replace(a, b)))
+
+    variant_mod.variant(_args(source, output))
+
+    kinds = [e[0] for e in events]
+    assert kinds == ["fsync", "replace", "fsync_dir"]
+    assert events[0][1] == events[1][1]          # the temp file that was fsynced is the one published
+    assert events[2][1] == str(tmp_path)
 
 
 def test_validation_failure_preserves_existing_final_and_cleans_temp(tmp_path, monkeypatch):
