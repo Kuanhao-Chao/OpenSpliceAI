@@ -174,7 +174,7 @@ Processing Pipeline
 #. **Model Loading**
 
    - The specified PyTorch model checkpoint is loaded onto the best available device (GPU if available, otherwise CPU).  
-   - If multiple models or an ensemble directory is provided, predictions are averaged across all valid checkpoints (must be saved as a ``.pt`` file).
+   - If an ensemble directory is provided, predictions are averaged across every checkpoint in it (``.pt`` or ``.pth`` ``state_dict`` files). If any file fails to load (corrupt, trained with a different flanking size, or not a model ``state_dict``), the run aborts with exit code 1 and names the file instead of silently using a smaller ensemble.
 
 #. **Batch Prediction**
 

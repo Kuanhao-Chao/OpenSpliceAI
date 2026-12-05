@@ -48,14 +48,14 @@ Input Files
 
 4. **Trained Model Checkpoint(s)**
 
-   A directory or file containing one or more OpenSpliceAI model checkpoints (PyTorch ``.pt``/``.pth`` or Keras ``.h5``). The subcommand can average predictions across multiple models.
+   A directory or file containing one or more OpenSpliceAI model checkpoints (PyTorch ``.pt``/``.pth`` or Keras ``.h5``). Every checkpoint in a directory is an ensemble member and predictions are averaged across them. If any file in the directory fails to load (corrupt, trained with a different flanking size, or not a model ``state_dict`` such as a stray ``temperature.pt``), the run aborts with exit code 1 and names the file, rather than silently scoring with a smaller ensemble.
 
 |
 
 Output Files
 ------------
 
-The primary output is a **VCF file** (plain ``.vcf`` or BGZF-compressed ``.vcf.gz`` / ``.bgz``) with added OpenSpliceAI annotations for each variant that passes filtering. Regular filesystem outputs are written to a sibling temporary file, structurally validated, and atomically published via ``os.replace`` so interrupted runs never leave a partial output; reference contigs are declared in the header automatically and records on unannotated contigs pass through unchanged. SNVs, simple INDELs, and multi-nucleotide variants (MNVs / delins, where REF **and** ALT are both multiple bases) within genes are annotated, as long as the REF allele is no longer than ``dist_var + 1`` bases (``dist_var`` is the ``-D/--distance`` window, default 50, so REF ≤ 51 bp by default; raise ``-D`` for longer spans). Records whose REF exceeds that are skipped with a warning rather than scored. Variants in multiple genes have separate predictions for each gene. Each variant line in the annotated VCF contains a string in the ``INFO`` field with the format:
+The primary output is a **VCF file** (plain ``.vcf`` or BGZF-compressed ``.vcf.gz`` / ``.bgz``) with added OpenSpliceAI annotations for each variant that passes filtering. Regular filesystem outputs are written to a sibling temporary file, structurally validated, and atomically published via ``os.replace`` so interrupted runs never leave a partial output; reference contigs are declared in the header automatically and records on unannotated contigs pass through unchanged. SNVs, insertions, deletions, and multi-nucleotide variants (MNVs / delins, where REF **and** ALT are both multiple bases) within genes are annotated. As in the original SpliceAI, records whose REF allele is longer than ``2 × dist_var`` bases (``dist_var`` is the ``-D/--distance`` window, default 50) are skipped with a warning. Deletions that remove more than ``dist_var`` bases are scored on a full-width ALT window (the original SpliceAI 1.3.1 zero-filled part of the ALT prediction for these, so its scores differ). MNVs/delins can only be realigned when REF is at most ``dist_var + 1`` bases (51 bp by default); longer ones are reported with the ``.`` placeholder. Raising ``-D`` admits longer alleles but also widens the window searched for the maximal delta, so it can change the scores of every variant. Variants in multiple genes have separate predictions for each gene. Each variant line in the annotated VCF contains a string in the ``INFO`` field with the format:
 
 .. code-block:: text
 
@@ -182,12 +182,15 @@ crop / argmax / mask / formatting steps.
      uses the per-variant path regardless of ``--batch-size``.
    - A good starting point on a GPU is ``--batch-size 32`` to ``256``; larger batches use more
      GPU memory. On CPU, batching still helps but the gains are smaller.
-   - Three optional environment variables tune throughput and reproducibility on NVIDIA GPUs
-     (scoped to the batched inference call and restored on exit):
-     ``OSAI_CUDNN_BENCH=1`` enables cuDNN autotuning (all windows share one length, so this is
-     effective), ``OSAI_TF32=1`` (the default) enables the TF32 fast path on Ampere/A100
-     hardware (set ``OSAI_TF32=0`` for bit-reproducible output), and ``OSAI_DETERMINISTIC=1``
-     disables cuDNN benchmarking and TF32 while enabling deterministic cuDNN kernels.
+   - Three optional environment variables tune throughput and reproducibility of the **batched**
+     path on NVIDIA GPUs (scoped to the batched inference call and restored on exit; the
+     per-variant ``--batch-size 1`` path ignores them). Each must be ``0`` or ``1``; any other
+     value raises an error. ``OSAI_CUDNN_BENCH=1`` (default) enables cuDNN autotuning, and
+     ``OSAI_TF32=1`` (default) enables the TF32 fast path on Ampere/A100-class hardware.
+     Autotuning may pick different kernels from run to run, so ``OSAI_TF32=0`` alone is not
+     bit-reproducible: for run-to-run identical output set ``OSAI_DETERMINISTIC=1``, which turns
+     off autotuning and TF32 and enables ``torch.use_deterministic_algorithms(True)``. On CUDA
+     that also requires ``CUBLAS_WORKSPACE_CONFIG=:4096:8`` in the environment.
 
 .. code-block:: bash
 
@@ -284,9 +287,19 @@ at ``chr1:1000000``:
       -I custom.vcf -O custom.annotated.vcf
 
 The REF allele must match the reference at that position, and its length must be
-≤ ``-D/--distance`` + 1 (default 50 → up to 51 bp; raise ``-D`` for wider windows). The changes
-inside the window need not be adjacent — any span of substitutions/indels is treated as one
-combined edit and collapsed to a single delta per event.
+≤ ``-D/--distance`` + 1 (default 50 → up to 51 bp; longer windows get the ``.`` placeholder).
+The changes inside the window need not be adjacent — any span of substitutions/indels is
+treated as one combined edit and collapsed to a single delta per event.
+
+.. note::
+
+   The MNV realignment (the same scheme as the community ``bw2/SpliceAI`` fork) collapses the
+   whole ALT block onto the first position of the record and sets the remaining REF positions
+   of the block to zero. Bases that are *unchanged* inside a wide window are therefore treated
+   like deleted bases: a strong splice site at an unchanged base inside the window can show up
+   as a loss at its own position plus a gain at the first position. Keep the REF/ALT window as
+   tight as possible around the actual changes, and interpret delta positions that fall inside
+   the window with care. For fully controlled comparisons use option 2 below.
 
 **2. Fully-synthetic sequences (not in any reference).**
 If your sequences are not tied to a reference locus, score them directly against a loaded model,

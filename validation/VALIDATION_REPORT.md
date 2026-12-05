@@ -1,5 +1,11 @@
 # Validation report — OpenSpliceAI `predict` and `variant`
 
+> **Version note.** Sections A–E record the v0.0.7 study. v0.0.8 intentionally changes two variant classes:
+> MNVs/delins with `len(REF) ≤ --distance + 1` are now scored (the original SpliceAI and v0.0.7 emit the
+> `.|.` sentinel), and deletions that remove more than `--distance` bases are scored on a full-width ALT
+> window (the original zero-fills part of the ALT prediction). Every other class is unchanged; the v0.0.8
+> re-validation is in section F.
+
 **Question.** Before large-scale variant scoring, are the `predict` and `variant` modules correct, step by
 step? **Answer: yes.** `variant` is **numerically identical to the original Illumina SpliceAI** (exact match
 on every score and position across a parameter grid), and `predict` maps coordinates correctly on both

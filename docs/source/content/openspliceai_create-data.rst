@@ -84,7 +84,7 @@ Usage
 
 
    usage: openspliceai create-data [-h] --annotation-gff ANNOTATION_GFF --genome-fasta GENOME_FASTA --output-dir OUTPUT_DIR
-                                 [--parse-type {canonical,all_isoforms}] [--biotype {protein-coding,non-coding}] [--chr-split {train-test,test}]
+                                 [--parse-type {canonical,all_isoforms}] [--biotype {protein-coding,non-coding,all}] [--chr-split {train-test,test}]
                                  [--split-method {random,human}] [--split-ratio SPLIT_RATIO] [--canonical-only] [--flanking-size FLANKING_SIZE]
                                  [--verify-h5] [--remove-paralogs] [--min-identity MIN_IDENTITY] [--min-coverage MIN_COVERAGE] [--write-fasta]
 
@@ -98,7 +98,7 @@ Usage
                                  Output directory to save the data
          --parse-type {canonical,all_isoforms}
                                  Type of transcript processing
-         --biotype {protein-coding,non-coding}
+         --biotype {protein-coding,non-coding,all}
                                  Biotype of transcript processing
          --chr-split {train-test,test}
                                  Whether to obtain testing or both training and testing groups
@@ -216,6 +216,9 @@ Processing Pipeline
 
 - For each gene locus, the longest transcript is selected as the canonical transcript.
 - By default, the ``--biotype`` flag is set to **protein-coding**, thereby filtering out non-coding genes.
+  ``--biotype non-coding`` keeps only non-coding genes, and ``--biotype all`` keeps both (``mRNA``
+  transcripts for protein-coding genes, every first-level child transcript otherwise). All three
+  write the same file names (``datafile_{train,test}.h5`` → ``dataset_{train,test}.h5``).
 
 5. Training and Testing Data Splitting
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
