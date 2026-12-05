@@ -42,6 +42,24 @@ def test_plot_calibration_curves(tmp_path):
     assert (tmp_path / "calibration_curve.png").exists()
 
 
+def test_plot_calibration_curves_scaled_curve_with_different_occupied_bins(tmp_path):
+    """Regression: a temperature != 1 moves probabilities into a different set of occupied bins,
+    so the scaled curve has a different length than the original one. The confidence band for
+    the scaled curve must use the *scaled* counts (v0.0.8 pre-release crashed with a shape
+    mismatch ValueError here)."""
+    from openspliceai.calibrate.calibrate_utils import compute_calibration_curve
+
+    rng = np.random.default_rng(0)
+    labels = rng.integers(0, 2, 400)
+    probs = np.clip(rng.beta(0.5, 3.0, 400), 0, 1)          # mass piled into the low bins
+    probs_scaled = np.clip(probs ** 0.35, 0, 1)              # spread across many more bins
+    orig = compute_calibration_curve(labels, probs, n_bins=30, strategy='uniform')
+    scaled = compute_calibration_curve(labels, probs_scaled, n_bins=30, strategy='uniform')
+    assert len(orig[2]) != len(scaled[2])                    # precondition of the regression
+    viz.plot_calibration_curves([orig] * 3, [scaled] * 3, CLASSES, str(tmp_path))
+    assert (tmp_path / "calibration_curve.png").exists()
+
+
 def test_plot_brier_scores(tmp_path):
     viz.plot_brier_scores([0.1, 0.2, 0.3], [0.05, 0.1, 0.15], CLASSES, str(tmp_path))
     assert (tmp_path / "brier_scores.png").exists()

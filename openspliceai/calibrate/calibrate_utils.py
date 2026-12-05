@@ -13,7 +13,7 @@ def compute_calibration_curve(labels, probs, n_bins=10, strategy='quantile'):
     prob_true, prob_pred = calibration_curve(labels, probs, n_bins=n_bins, strategy=strategy)
     if strategy == 'quantile':
         quantiles = np.linspace(0, 1, n_bins + 1)
-        bin_edges = np.quantile(probs, quantiles)
+        bin_edges = np.percentile(probs, quantiles * 100)   # same expression as sklearn
     else:
         bin_edges = np.linspace(0, 1, n_bins + 1)
     # Match sklearn's interior-edge convention, including probabilities 0 and 1.
