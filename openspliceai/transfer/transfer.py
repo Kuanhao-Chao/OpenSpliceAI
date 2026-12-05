@@ -130,7 +130,7 @@ def cycle_anchor_batches(anchor_h5f, anchor_idxs, device, batch_size, params):
             )
 
 
-def setup_forgetting_mitigation(args, params, device, train_idxs, log_output_train_base):
+def setup_forgetting_mitigation(args, params, device, train_idxs, log_output_train_base, open_handles=None):
     """Wire up the optional catastrophic-forgetting mitigations onto ``params``.
 
     Activates only the features the user requested (all default-off): genomic
@@ -138,9 +138,11 @@ def setup_forgetting_mitigation(args, params, device, train_idxs, log_output_tra
     knowledge-distillation (LwF) teacher + anchor iterator. Returns
     ``(train_idxs, open_handles)`` where ``train_idxs`` may have been replaced by
     rehearsal shard-table positions and ``open_handles`` lists HDF5 files to
-    close when training finishes.
+    close when training finishes. Pass a caller-owned ``open_handles`` list so
+    that files opened before a later setup step fails are still closed by the caller.
     """
-    open_handles = []
+    if open_handles is None:
+        open_handles = []
     # Read all new options defensively so tests/callers that build a bare args namespace
     # (without these fields) keep the legacy behaviour.
     genomic_eval_dataset = getattr(args, "genomic_eval_dataset", None)
@@ -151,6 +153,23 @@ def setup_forgetting_mitigation(args, params, device, train_idxs, log_output_tra
     distill_teacher = getattr(args, "distill_teacher", None)
     distill_batch_size = getattr(args, "distill_batch_size", -1)
     l2sp = getattr(args, "l2sp", 0.0)
+
+    # Validate before opening any file.
+    distilling = bool(distill_weight and distill_weight > 0)
+    if distilling:
+        if distill_shards is None:
+            raise ValueError("--distill-shards is required when --distill-weight > 0")
+        if distill_batch_size >= 0 and distill_batch_size < 2:
+            # clip_datapoints trims every batch to a multiple of N_GPUS (2): a 1-window batch
+            # becomes empty, the distillation loss is NaN and contributes no gradient.
+            raise ValueError("--distill-batch-size must be >= 2 (or -1 for the training batch size)")
+        n_gpus = params.get("N_GPUS", 2)
+        if distill_batch_size > 0 and distill_batch_size % n_gpus:
+            print(f"[forgetting] WARNING: --distill-batch-size {distill_batch_size} is not a multiple of "
+                  f"{n_gpus}; {distill_batch_size % n_gpus} window(s) per anchor batch will be dropped.")
+    if l2sp and l2sp > 0 and not distilling:
+        print("[forgetting] WARNING: --l2sp has no effect without --distill-weight > 0 "
+              "(the L2-SP reference weights are the frozen distillation teacher's).")
 
     # --- Genomic forgetting-tracking eval (D3) ---
     if genomic_eval_dataset:
@@ -178,11 +197,7 @@ def setup_forgetting_mitigation(args, params, device, train_idxs, log_output_tra
               f"{len(shard_table) - n_use} training shard(s).")
 
     # --- Knowledge distillation / Learning-without-Forgetting (D1) ---
-    if distill_weight and distill_weight > 0:
-        if distill_shards is None:
-            for handle in open_handles:
-                handle.close()
-            raise ValueError("--distill-shards is required when --distill-weight > 0")
+    if distilling:
         teacher_path = distill_teacher or args.pretrained_model
         teacher = build_frozen_teacher(device, params, teacher_path)
         anchor_h5f = h5py.File(distill_shards, 'r')
@@ -224,7 +239,8 @@ def transfer(args):
 
         params["RANDOM_SEED"] = args.random_seed
         # Optional catastrophic-forgetting mitigations (genomic eval / rehearsal / distillation); all default-off.
-        train_idxs, open_handles = setup_forgetting_mitigation(args, params, device, train_idxs, log_output_train_base)
+        train_idxs, open_handles = setup_forgetting_mitigation(
+            args, params, device, train_idxs, log_output_train_base, open_handles)
         train_metric_files = create_metric_files(log_output_train_base)
         valid_metric_files = create_metric_files(log_output_val_base)
         test_metric_files = create_metric_files(log_output_test_base)

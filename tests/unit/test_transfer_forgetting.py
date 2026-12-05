@@ -418,3 +418,48 @@ def test_train_model_writes_genomic_forgetting_curve(tmp_path, model_80nt):
 def _mkdir(path):
     os.makedirs(str(path), exist_ok=True)
     return str(path)
+
+
+@pytest.mark.parametrize("bad_bs", [0, 1])
+def test_setup_distill_rejects_batch_size_below_two(tmp_path, packaged_80nt_state, bad_bs):
+    """A 1-window anchor batch is emptied by clip_datapoints (multiple of N_GPUS=2), which would
+    make the distillation loss NaN and silently disable it -- so it is rejected up front."""
+    params = _params_for_setup(packaged_80nt_state)
+    a = str(tmp_path / "anc.h5")
+    write_dataset_h5(a, n_windows=2, seed=3)
+    args = types.SimpleNamespace(pretrained_model=packaged_80nt_state, distill_weight=0.5,
+                                 distill_shards=a, distill_teacher=None, distill_batch_size=bad_bs)
+    with pytest.raises(ValueError, match="distill-batch-size"):
+        tr.setup_forgetting_mitigation(args, params, CPU, np.array([0]), str(tmp_path) + "/")
+
+
+def test_setup_l2sp_without_distill_warns(tmp_path, packaged_80nt_state, capsys):
+    params = _params_for_setup(packaged_80nt_state)
+    args = types.SimpleNamespace(pretrained_model=packaged_80nt_state, l2sp=0.1)
+    _idxs, handles = tr.setup_forgetting_mitigation(args, params, CPU, np.array([0]), str(tmp_path) + "/")
+    for h in handles:
+        h.close()
+    assert "--l2sp has no effect" in capsys.readouterr().out
+
+
+def test_setup_failure_leaves_already_opened_handles_with_the_caller(tmp_path, packaged_80nt_state):
+    """If distillation setup fails after the genomic-eval / rehearsal files were opened (here: a
+    missing teacher checkpoint), those handles are in the caller-owned list so transfer() can
+    close them in its ``finally``."""
+    params = _params_for_setup(packaged_80nt_state)
+    g, r, a = (str(tmp_path / f"{n}.h5") for n in ("gen", "reh", "anc"))
+    for i, p in enumerate((g, r, a)):
+        write_dataset_h5(p, n_windows=2, seed=i + 1)
+    log_base = str(tmp_path / "LOG" / "TRAIN") + "/"
+    os.makedirs(log_base, exist_ok=True)
+    args = types.SimpleNamespace(
+        pretrained_model=packaged_80nt_state, genomic_eval_dataset=g, rehearsal_dataset=r,
+        distill_weight=0.5, distill_shards=a, distill_teacher=str(tmp_path / "missing.pt"),
+        distill_batch_size=2,
+    )
+    owned = []
+    with pytest.raises(FileNotFoundError):
+        tr.setup_forgetting_mitigation(args, params, CPU, np.array([0]), log_base, owned)
+    assert len(owned) == 2 and all(h.id.valid for h in owned)   # still open, but owned by the caller
+    for h in owned:
+        h.close()
