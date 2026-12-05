@@ -221,7 +221,7 @@ pre-commit install      # run ruff + checks on every commit</code></pre>
 </li>
 <li class="toctree-l1"><a class="reference internal" href="https://khchao.com/OpenSpliceAI/content/how_to_page.html">Q &amp; A</a></li>
 <li class="toctree-l1"><a class="reference internal" href="https://khchao.com/OpenSpliceAI/content/changelog.html">Changelog</a><ul>
-<li class="toctree-l2"><a class="reference internal" href="https://khchao.com/OpenSpliceAI/content/changelog.html#v0-0-8-2026-12-04">v0.0.8</a></li>
+<li class="toctree-l2"><a class="reference internal" href="https://khchao.com/OpenSpliceAI/content/changelog.html#v0-0-8-2026-12-05">v0.0.8</a></li>
 <li class="toctree-l2"><a class="reference internal" href="https://khchao.com/OpenSpliceAI/content/changelog.html#v0-0-7-2026-06-23">v0.0.7</a></li>
 <li class="toctree-l2"><a class="reference internal" href="https://khchao.com/OpenSpliceAI/content/changelog.html#v0-0-6-2026-06-13">v0.0.6</a></li>
 </ul>
