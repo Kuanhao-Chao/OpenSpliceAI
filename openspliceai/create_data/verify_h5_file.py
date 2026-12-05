@@ -28,13 +28,15 @@ def verify_h5(args):
         dataset_ls.append('train')
     for dataset_type in dataset_ls:
         if args.biotype == "non-coding":
+            # Prefer the current dataset_{split}.h5; the legacy *_ncRNA.h5 name is only
+            # used when the current file is absent (see create_dataset).
+            filename = f"{args.output_dir}/dataset_{dataset_type}.h5"
+            figname = f"{args.output_dir}/verify_{dataset_type}.png"
             legacy_in = f"{args.output_dir}/dataset_{dataset_type}_ncRNA.h5"
-            if os.path.exists(legacy_in):
+            if not os.path.exists(filename) and os.path.exists(legacy_in):
+                print(f"[WARN] {filename} not found; verifying legacy {legacy_in}")
                 filename = legacy_in
                 figname = f"{args.output_dir}/verify_{dataset_type}_ncRNA.png"
-            else:
-                filename = f"{args.output_dir}/dataset_{dataset_type}.h5"
-                figname = f"{args.output_dir}/verify_{dataset_type}.png"
         elif args.biotype in ("protein-coding", "all"):
             filename = f"{args.output_dir}/dataset_{dataset_type}.h5"
             figname = f"{args.output_dir}/verify_{dataset_type}.png"

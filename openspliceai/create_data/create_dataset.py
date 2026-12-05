@@ -38,13 +38,16 @@ def create_dataset(args):
     for dataset_type in dataset_ls:
         print(("\tProcessing %s ..." % dataset_type))
         if args.biotype == "non-coding":
+            # Stage 1 writes datafile_{split}.h5 for every biotype. Only fall back to the
+            # legacy datafile_{split}_ncRNA.h5 name when the current one is absent, so a
+            # stale legacy file can never shadow freshly created data.
+            input_file = f"{args.output_dir}/datafile_{dataset_type}.h5"
+            output_file = f"{args.output_dir}/dataset_{dataset_type}.h5"
             legacy_in = f"{args.output_dir}/datafile_{dataset_type}_ncRNA.h5"
-            if os.path.exists(legacy_in):
+            if not os.path.exists(input_file) and os.path.exists(legacy_in):
+                print(f"\t[WARN] {input_file} not found; using legacy {legacy_in}")
                 input_file = legacy_in
                 output_file = f"{args.output_dir}/dataset_{dataset_type}_ncRNA.h5"
-            else:
-                input_file = f"{args.output_dir}/datafile_{dataset_type}.h5"
-                output_file = f"{args.output_dir}/dataset_{dataset_type}.h5"
         elif args.biotype in ("protein-coding", "all"):
             input_file = f"{args.output_dir}/datafile_{dataset_type}.h5"
             output_file = f"{args.output_dir}/dataset_{dataset_type}.h5"

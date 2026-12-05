@@ -191,6 +191,40 @@ def test_create_dataset_supports_all_and_non_coding_biotypes(tmp_path):
             assert "X0" in hf and "Y0" in hf
 
 
+def test_non_coding_prefers_current_datafile_over_stale_legacy_name(tmp_path):
+    """A leftover legacy ``datafile_test_ncRNA.h5`` must not shadow the freshly written
+    ``datafile_test.h5``; the legacy name is only a fallback when the current file is absent."""
+    import types
+    import h5py
+    from openspliceai.create_data import create_dataset as cds
+
+    def write_datafile(path, seq, label):
+        with h5py.File(path, "w") as h5f:
+            h5f.create_dataset("SEQ", data=[seq.encode()])
+            h5f.create_dataset("LABEL", data=[label.encode()])
+
+    fresh, stale = "ACGT" * 30, "TTTT" * 30
+    labels = "0" * 120
+    out = tmp_path / "out"
+    out.mkdir()
+    args = types.SimpleNamespace(output_dir=str(out), biotype="non-coding", chr_split="test")
+
+    write_datafile(out / "datafile_test_ncRNA.h5", stale, labels)   # leftover from an old run
+    write_datafile(out / "datafile_test.h5", fresh, labels)          # just written by stage 1
+    cds.create_dataset(args)
+    assert (out / "dataset_test.h5").exists()
+    assert not (out / "dataset_test_ncRNA.h5").exists()
+    with h5py.File(out / "dataset_test.h5", "r") as hf:
+        x = hf["X0"][:]
+    # X is one-hot (A,C,G,T); the fresh sequence contains all four bases, the stale one only T.
+    assert x[..., :3].any()
+
+    (out / "datafile_test.h5").unlink()
+    (out / "dataset_test.h5").unlink()
+    cds.create_dataset(args)                                         # only the legacy file remains
+    assert (out / "dataset_test_ncRNA.h5").exists()
+
+
 def test_two_exon_gene_marks_donor_and_acceptor(tmp_path):
     """The mini two-gene DB (one + and one - strand, each 2 exons) marks both labels."""
     db, seq_dict = build_mini_db_and_seqdict(tmp_path)
