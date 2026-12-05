@@ -335,7 +335,7 @@ Processing Pipeline
 
 #. **Model Loading & Prediction**
 
-   - The user may supply **PyTorch** (``.pt``/``.pth``) or **Keras** (``.h5``) model checkpoints.  
+   - The user may supply **PyTorch** (``.pt``/``.pth``) or **Keras** (``.h5``) model checkpoints.
    - If a directory is provided, predictions from each model are averaged.  
    - Wild-type (reference) and mutant sequences are one-hot encoded and fed into the model(s) in evaluation mode.
 

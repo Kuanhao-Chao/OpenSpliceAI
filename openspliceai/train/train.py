@@ -82,7 +82,7 @@ def train(args):
         train_metric_files = create_metric_files(log_output_train_base)
         valid_metric_files = create_metric_files(log_output_val_base)
         test_metric_files = create_metric_files(log_output_test_base)
-        train_model(model, optimizer, scheduler, train_h5f, valid_h5f, test_h5f, 
+        train_model(model, optimizer, scheduler, train_h5f, valid_h5f, test_h5f,
                     train_idxs, val_idxs, test_idxs, model_output_base, args, device, params, train_metric_files, valid_metric_files, test_metric_files)
     finally:
         train_h5f.close()

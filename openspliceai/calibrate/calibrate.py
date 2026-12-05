@@ -135,7 +135,7 @@ def calibrate(args):
         for handle in (train_h5f, valid_h5f, test_h5f):
             stack.enter_context(handle)
         train_idxs, val_idxs, test_idxs = generate_indices(train_h5f, valid_h5f, test_h5f)
-        
+
         # Initialize the model
         model, model_params = initialize_model_and_optim(device, args.flanking_size, args.pretrained_model)
 
@@ -146,15 +146,15 @@ def calibrate(args):
         num_classes = 3
 
         calibrated_model = ModelWithTemperature(model, num_classes=num_classes).to(device)
-        print("Initialized calibrated model:", calibrated_model)    
+        print("Initialized calibrated model:", calibrated_model)
         print("Validation indices count:", len(val_idxs))
         print("Test indices count:", len(test_idxs))
-        
+
         # Create data loaders for the validation (calibration) and test sets.
         # val_idxs index the validation file, so the loader must read from valid_h5f.
         validation_loader = get_validation_loader(valid_h5f, val_idxs, model_params["BATCH_SIZE"])
         test_loader = get_validation_loader(test_h5f, test_idxs, model_params["BATCH_SIZE"])
-        
+
         # Load or determine the temperature vector
         if args.temperature_file:
             calibrated_model.load_temperature(args.temperature_file, validation_loader, model_params)
@@ -166,22 +166,22 @@ def calibrate(args):
             temperature_save_path = os.path.join(base_output_dir, "temperature.pt")
             calibrated_model.save_temperature(temperature_save_path)
             print(f"Saved calibrated temperature to {temperature_save_path}")
-        
+
         # Save the temperature vector in text form
         temperature_txt_save_path = os.path.join(base_output_dir, "temperature.txt")
         with open(temperature_txt_save_path, 'w') as f:
             f.write(str(calibrated_model.temperature.data.cpu().numpy()))
-        
+
         # Save the full calibrated model (including the temperature vector)
         model_save_path = os.path.join(base_output_dir, "calibrated_model.pt")
         torch.save(calibrated_model, model_save_path)
         print(f"Calibrated model saved to: {model_save_path}")
-        
+
         # Evaluate and visualize on the validation set
         evaluate_and_visualize(calibrated_model, validation_loader, device, calibration_output_dir, "validation", model_params, args.flanking_size)
-        
+
         # Evaluate and visualize on the test set
         evaluate_and_visualize(calibrated_model, test_loader, device, calibration_output_dir, "test", model_params, args.flanking_size)
-        
+
         end_time = time.time()
         print(f"\nTotal calibration and evaluation time: {end_time - start_time:.2f} seconds")
