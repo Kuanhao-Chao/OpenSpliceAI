@@ -60,13 +60,15 @@ def main():
             out.write(f"{chrom}\tval\tgene\t{g_start}\t{g_end}\t.\t{strand}\t.\tID={name}\n")
             for es, ee in zip(estarts, eends):
                 out.write(f"{chrom}\tval\texon\t{es + 1}\t{ee}\t.\t{strand}\t.\tParent={name}\n")
-            # internal splice boundaries (genomic, 1-based): donor at exon end, acceptor at exon start
-            boundaries = sorted(set(estarts[1:] + eends[:-1]))
+            # Internal splice boundaries (genomic, 1-based). On the + strand the donor is at an exon's
+            # genomic end and the acceptor at its genomic start; on the - strand the transcript runs
+            # right-to-left, so the donor is at the exon's genomic start and the acceptor at its end
+            # (checked against the motifs: AC below / CT above a minus-strand exon = GT / AG).
+            start_type, end_type = ("acceptor", "donor") if strand == "+" else ("donor", "acceptor")
             for es in estarts[1:]:
-                sites.append((name, strand, "acceptor", es + 1))
+                sites.append((name, strand, start_type, es + 1))
             for ee in eends[:-1]:
-                sites.append((name, strand, "donor", ee))
-            _ = boundaries
+                sites.append((name, strand, end_type, ee))
 
     with open(os.path.join(a.outdir, "sites.tsv"), "w") as out:
         out.write("gene\tstrand\ttype\tpos\n")
