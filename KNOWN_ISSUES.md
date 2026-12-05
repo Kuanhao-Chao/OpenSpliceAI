@@ -108,6 +108,12 @@ A dedicated audit validated the two scoring subcommands step by step (`validatio
   carries the cached validation logits). Since PyTorch 2.6 it only loads with `weights_only=False`, so load
   it only from a trusted source. Nothing in the package loads it: `predict`/`variant` take the plain
   `state_dict` checkpoints plus `temperature.pt`.
+- **`create-data` splits are not seeded** — `openspliceai/create_data/utils.py`. The train/test chromosome
+  split (`split_chromosomes`, `--split-method random`, the default) and the train/validation gene split
+  (`random.shuffle(records)`, `--val_split_ratio`) both use Python's global `random` without a seed, so two runs
+  on the same input can produce different `datafile_*`/`dataset_*` files. `--split-method human` fixes the
+  train/test split but not the train/validation split. With the RNG seeded, v0.0.7 and v0.0.8 produce
+  byte-identical outputs. Adding a seed would change existing splits, so it is left for a maintainer decision.
 - **VCF/FASTA contig naming** — `variant` declares every reference contig in the output header so records on
   alt/patch contigs can be written. If the VCF names contigs differently from the FASTA (`1` vs `chr1`) *and*
   its header has no `##contig` lines, htslib cannot write the records and the run aborts without publishing a

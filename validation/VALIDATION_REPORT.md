@@ -136,3 +136,49 @@ $ENV/python compare_predict_recovery.py predict_test/sites.tsv <acceptor.bed> <d
 # tests
 CUDA_VISIBLE_DEVICES="" $ENV/python -m pytest tests/ -q
 ```
+
+---
+
+## F. v0.0.8 re-validation (2026-12-04)
+
+Same reference (`GCF_000001405.40_GRCh38.p14_genomic.fna`, chr-named), annotation (`grch38_chr.txt`) and
+interpreter as above. The section-A VCF (35 records) was extended with 20 records around a second exon
+boundary of SAMD11 (+) and NOC2L (−): deletions removing 30, 51, 60, 100 and 101 bases, MNVs of 3, 51 and
+52 bases, a 6→2 delins and a 6-base insertion (55 records).
+
+**Original SpliceAI 1.3.1 vs v0.0.8 `--model-type keras -f 10000`** (`compare_classes.py`, every annotation
+classified; the key sets are identical in every run):
+
+| `-D` | `-M` | annotations | exact | v0.0.8 scores MNV (orig. `.`) | long deletion (both numeric) | `.` in both |
+|---|---|---|---|---|---|---|
+| 50 | 0, 1 | 51 | 38 | 7 | 4 | 2 |
+| 500 | 0, 1 | 55 | 46 | 9 | 0 | 0 |
+| 1000 | 0, 1 | 55 | 46 | 9 | 0 | 0 |
+
+At `-D 50` the 101- and 102-base REF deletions exceed `2 × D` and are skipped by both tools; the 52-base MNVs
+exceed `D + 1` and keep the placeholder in both. Every other annotation is byte-identical. On these four real
+long deletions the zero-fill rarely changed the reported maximum (the strongest effects lie upstream of the
+deletion); the visible case is NOC2L (60-bp deletion), where SpliceAI 1.3.1 reports a negative maximal donor
+gain (`-0.00` at +43, an artefact of the zero-filled ALT window) and v0.0.8 reports `0.00` at −1.
+
+**v0.0.7 vs v0.0.8, PyTorch MANE 10000nt ensemble** on the same 55 records: identical except for the same two
+intentional classes (`-D 50` and `-D 500`; batch size 1 and 64). Batch 1 = batch 64, `.vcf` = BGZF `.vcf.gz`
+(decompressed), and `OSAI_DETERMINISTIC=1` = default, byte for byte. On an A100 GPU the batched path (TF32
+on, default) and `OSAI_DETERMINISTIC=1` reproduce the CPU output exactly; the per-record path differs in two
+annotations by ≤ 0.01.
+
+**predict** (SAMD11/KLHL17/PLEKHN1/NOC2L region): single-model BEDs are byte-identical between v0.0.7 and
+v0.0.8. For the 5-model ensemble, v0.0.7 loaded checkpoints in directory order and v0.0.8 sorts them, so two
+donor scores differ in the 6th decimal; loading v0.0.8 with v0.0.7's order reproduces v0.0.7's BEDs byte for
+byte. `--predict-all` with `.pt` intermediates (crashed in v0.0.7) now writes the same BEDs as the default
+mode.
+
+Splice-site recovery: `build_predict_region.py` labelled minus-strand sites with the plus-strand convention
+(donor at the exon's genomic end), so `compare_predict_recovery.py` reported 0/36 minus-strand sites. The
+reference confirms the predict output, not the labels: NOC2L exon 948131–948232 (−) has `AC` just below its
+start and `CT` just above its end (the reverse complements of GT and AG), and predict calls the donor at
+948131 (0.9996) and the acceptor at 948233 (0.9988). With the labels fixed (v0.0.8), recovery within ±3 bp at
+score ≥ 0.1 is 36/36 on the minus strand and 48/51 on the plus strand for sites inside the 970 kb region
+(27 PLEKHN1 sites lie beyond its end; the 3 misses are SAMD11 sites with no call within 48–267 bp). All
+recovered sites sit at the documented offsets (donor 0; acceptor −1 on +, +1 on −), identically for v0.0.7
+and v0.0.8.
