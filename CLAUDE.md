@@ -17,7 +17,7 @@ pip install .                 # editable dev install: pip install -e .
 openspliceai <subcommand> ...  # console entry point -> openspliceai/openspliceai.py:main
 ```
 
-Requires Python ≥3.9, NumPy ≥2.0, and PyTorch ≥2.3.0. `mappy` (minimap2) is only used for `--remove-paralogs` in create-data;
+Requires Python ≥3.9 and PyTorch ≥2.2.1 (runs on NumPy 1.x and 2.x). `mappy` (minimap2) is only used for `--remove-paralogs` in create-data;
 `tensorflow`/`keras` is only needed when scoring with original Keras SpliceAI models in the `variant` subcommand
 (`--model-type keras`). The `test` subcommand and `openspliceai/test/test.py` are commented out / disabled.
 

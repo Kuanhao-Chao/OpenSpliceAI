@@ -14,9 +14,9 @@ from openspliceai import header
 # one pulls a heavy dependency stack (torch, pandas, scikit-learn/scipy,
 # biopython, pysam, matplotlib, ...). Importing them at module load makes even
 # `openspliceai` with no arguments or `openspliceai --help` drag in the entire
-# stack, so a numpy/alias incompatibility in any single transitive dependency
-# (e.g. GitHub issue #19: a dependency reading numpy's removed `np.long`) breaks
-# the whole CLI. Deferring these imports keeps argument parsing dependency-free
+# stack, so a numpy/ABI incompatibility in any single transitive dependency
+# (e.g. a package built for a different numpy major version failing at import)
+# breaks the whole CLI. Deferring these imports keeps argument parsing dependency-free
 # and scopes each subcommand's imports to when that subcommand actually runs.
 
 __VERSION__ = header.__version__

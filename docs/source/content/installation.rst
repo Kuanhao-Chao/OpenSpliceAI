@@ -52,13 +52,13 @@ This command installs third‐party libraries including:
 
    * python >= 3.9.0
    * h5py >= 3.9.0
-   * numpy >= 2.0.0
+   * numpy >= 1.24.4
    * gffutils >= 0.12
    * pysam >= 0.22.0
-   * pandas >= 2.2.2
+   * pandas >= 1.5.3
    * pyfaidx >= 0.8.1.1
    * tqdm >= 4.65.2
-   * torch >= 2.3.0
+   * torch >= 2.2.1
    * scikit-learn >= 1.4.1.post1
    * biopython >= 1.83
    * matplotlib >= 3.8.3
@@ -69,12 +69,14 @@ This command installs third‐party libraries including:
 .. admonition:: Version Warning
    :class: important
 
-   OpenSpliceAI requires **numpy >= 2.0** (paired with **torch >= 2.3**). numpy removed
-   ``np.long`` in 1.24 and re-added it in 2.0, so installing into an environment pinned to
-   numpy 1.24–1.26 can surface ``module 'numpy' has no attribute 'long'`` from a numpy-2-era
-   dependency that reads it; the ``>= 2.0`` floor keeps the whole stack on one side of that gap.
-   numpy 2.x requires Python >= 3.9 — for further guidance see the scientific python ecosystem
-   coordination guideline `SPEC 0 <https://scientific-python.org/specs/spec-0000/>`_.
+   OpenSpliceAI works with both numpy 1.x and numpy 2.x. Keep the compiled scientific stack
+   consistent: when an environment moves to numpy 2, packages built against numpy 1.x
+   (older ``h5py``, ``scikit-learn``, ``matplotlib``, ``biopython``, ``torch < 2.3`` or
+   ``tensorflow < 2.16``) must be upgraded too, or they fail at import with a
+   "compiled using NumPy 1.x" error. A fresh environment (``pip install openspliceai`` into a
+   new venv, or the Bioconda package) is always consistent. numpy 2.0 supports Python >= 3.9
+   and numpy 2.1+ requires Python >= 3.10; for further guidance see the scientific python
+   ecosystem coordination guideline `SPEC 0 <https://scientific-python.org/specs/spec-0000/>`_.
 
 |
 
