@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OpenSpliceAI genome browser has moved</title>
+  <link rel="canonical" href="https://ccb.jhu.edu/openspliceai/genome/">
+  <script>
+    // Old share links name a dataset that no longer exists, and the new browser refuses them.
+    // The region is still valid, so pass on only that.
+    (function () {
+      var target = 'https://ccb.jhu.edu/openspliceai/genome/';
+      var old = new URLSearchParams(location.hash.slice(1));
+      var chr = old.get('chr'), start = old.get('start'), end = old.get('end');
+      if (/^chr[0-9A-Za-z_]{1,40}$/.test(chr || '') && /^\d{1,9}$/.test(start || '') && /^\d{1,9}$/.test(end || '')) {
+        target += '#v=1&chr=' + chr + '&start=' + start + '&end=' + end;
+      }
+      location.replace(target);
+    })();
+  </script>
+  <noscript><meta http-equiv="refresh" content="0; url=https://ccb.jhu.edu/openspliceai/genome/"></noscript>
+</head>
+<body>
+  <p>The OpenSpliceAI genome browser has moved to
+    <a href="https://ccb.jhu.edu/openspliceai/genome/">ccb.jhu.edu/openspliceai/genome</a>.</p>
+</body>
+</html>

@@ -8,13 +8,11 @@ The site is built with [Sphinx](https://www.sphinx-doc.org/) from the reStructur
 
 ## Building locally
 
-Use Python ≥ 3.11 and Node.js ≥ 22.12. The HTML build includes the genome
-browser, so install both sets of dependencies:
+Use Python ≥ 3.11:
 
 ```bash
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-npm ci --prefix genome-browser
 
 make html                      # output in build/html
 make html SPHINXOPTS="-W"      # what CI runs: warnings are errors
@@ -34,7 +32,7 @@ Open `build/html/index.html` in a browser to preview.
 | `source/_images/` | Figures and the JHU footer logos. |
 | `source/_templates/` | Sidebar overrides for the [furo](https://pradyunsg.me/furo/) theme. |
 | `check_links.py` | Verifies every local link and asset in the built site resolves. |
-| `genome-browser/` | Human SNV browser, real-data review subset and browser tests. |
+| `extra/` | Copied to the site root as is. `extra/genome/` forwards the old genome browser address. |
 
 ## Notes for contributors
 
@@ -45,23 +43,8 @@ Open `build/html/index.html` in a browser to preview.
   or `../` prefixes, so they resolve at every page depth.
 - `.gitignore` excludes `*.png` repo-wide; `docs/source/_images/` and `docs/source/_static/` are
   explicitly re-included, so new figures there commit normally.
+
 ## Human genome browser
 
-The HTML build includes the standalone browser at `genome/`. From this
-directory, run the frontend unit tests or start the development server:
-
-```bash
-cd genome-browser
-npm test
-npm run dev
-```
-
-Open
-`http://127.0.0.1:4173/OpenSpliceAI/genome/`. `npm run audit` runs the browser
-interaction and export checks. Python preparation tests run with
-`python -m unittest discover -s tools/genome_browser/tests -v`.
-
-The bundled dataset is a clearly labelled real-data review subset. Genome-wide
-data use an institutional HTTPS range/CORS host configured through
-`docs/genome-browser/public/settings.json`; see
-[`tools/genome_browser/README.md`](../tools/genome_browser/README.md).
+The browser is hosted at <https://ccb.jhu.edu/openspliceai/genome/>. Its code and demonstration data
+lived in this repository up to v0.0.8 and are still available under that tag.

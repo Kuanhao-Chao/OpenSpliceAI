@@ -60,8 +60,8 @@ v0.0.8 (2026-12-05)
   All three accept only ``0`` or ``1`` and are restored after the call.
 
 - **Human OpenSpliceAI Genome Browser** (released on the documentation site since v0.0.7): an
-  interactive IGV.js 3.8.9 browser with aligned exact-score panels, hosted at
-  ``https://khchao.com/OpenSpliceAI/genome/``. It is part of the docs, not of the Python package.
+  interactive IGV.js 3.8.9 browser with aligned exact-score panels, now hosted at
+  ``https://ccb.jhu.edu/openspliceai/genome/``. It is not part of the Python package.
 
 **Behavior changes**
 
